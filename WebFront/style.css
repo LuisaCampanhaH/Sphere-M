@@ -95,8 +95,10 @@ body {
 
 #app {
   display: grid;
-  grid-template-columns: 1fr var(--sidebar-w, 300px);
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--sidebar-w, 300px));
+  grid-template-rows: minmax(0, 1fr);
   height: 100vh;
+  height: 100dvh;
 }
 
 /* ── Canvas side ────────────────────────────── */
@@ -337,6 +339,7 @@ canvas {
 #sidebar {
   position: relative;
   min-width: 0;
+  min-height: 0;
   background: var(--surface);
   border-left: 1px solid var(--border);
   display: flex;
@@ -515,7 +518,9 @@ canvas {
 /* ── Sidebar body ───────────────────────────── */
 #sidebar-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 20px;
   scrollbar-width: thin;
   scrollbar-color: var(--border2) transparent;
@@ -1637,9 +1642,15 @@ body.redimensionando { user-select: none; cursor: col-resize; }
 /* ── Painel flutuante da aresta ── */
 .fp-titulo { font: 600 10px 'Geist Mono', monospace; opacity: 0.75; }
 
-/* ── Fase 1: conversa inicial e chips ── */
-#conversa-inicial { display: flex; flex-direction: column; gap: 8px; margin-bottom: 20px; }
-#conversa-lista { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; }
+/* ── Fase 1: conversa com a IA (campo opcional) e chips ── */
+.label-chip.ctx {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+#conversa-inicial { display: flex; flex-direction: column; gap: 8px; }
+#conversa-inicial > label { margin-bottom: 0; }
+#conversa-lista { display: flex; flex-direction: column; gap: 8px; max-height: 45vh; overflow-y: auto; }
 #conversa-lista:empty { display: none; }
 .msg { border-radius: var(--radius-sm); padding: 8px 10px; font-size: 13px; line-height: 1.5; }
 .msg.user { background: color-mix(in srgb, var(--accent) 10%, transparent); white-space: pre-wrap; }
@@ -1648,29 +1659,44 @@ body.redimensionando { user-select: none; cursor: col-resize; }
 .msg.assistant table { border-collapse: collapse; display: block; overflow-x: auto; font-size: 12px; }
 .msg.assistant th, .msg.assistant td { border: 1px solid var(--border2); padding: 4px 8px; vertical-align: top; }
 #selecao-acoes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-#selecao-acoes.vazia button { display: none; }
+#selecao-acoes.vazia { display: none; }
 #selecao-acoes button { height: 28px; font-size: 12px; padding: 0 10px; }
 #selecao-texto { font: 500 11px 'Geist Mono', monospace; color: var(--accent); overflow-wrap: anywhere; }
-#selecao-acoes.vazia #selecao-texto { color: var(--text-muted); }
 #prompt-inicial {
-  width: 100%; resize: vertical; box-sizing: border-box;
-  font-family: 'Geist', sans-serif; font-size: 13px; line-height: 1.45;
-  padding: 8px 10px; border-radius: var(--radius-sm);
-  border: 1.5px solid var(--border2); background: var(--surface2); color: var(--text); outline: none;
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  box-sizing: border-box;
+  background: var(--surface2);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-family: 'Geist', sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text);
+  outline: none;
 }
-#prompt-inicial:focus { border-color: var(--accent); background: var(--surface); }
+#prompt-inicial::placeholder { color: var(--text-muted); }
+#prompt-inicial:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
+  background: var(--surface);
+}
 #conversa-erro { font-size: 12px; color: #c1121f; }
 #enviar-inicial-btn { width: 100%; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .chips:empty { display: none; }
 .chip {
-  display: inline-flex; align-items: center; gap: 4px;
-  font: 500 12px 'Geist Mono', monospace; padding: 2px 4px 2px 10px; border-radius: 999px;
-  border: 1px solid var(--border2); background: var(--surface2); color: var(--text);
+  display: inline-flex; align-items: center; gap: 2px;
+  font: 500 11px 'Geist Mono', monospace; letter-spacing: 0.02em;
+  padding: 1px 2px 1px 8px; border-radius: 4px;
 }
-.chip.teto { border-color: var(--teto); } .chip.piso { border-color: var(--piso); } .chip.rel { border-color: var(--rel); }
+.chip.teto { background: var(--teto-soft); color: var(--teto); border: 1px solid var(--teto-mid); }
+.chip.piso { background: var(--piso-soft); color: var(--piso); border: 1px solid var(--piso-mid); }
+.chip.rel  { background: var(--rel-soft);  color: var(--rel);  border: 1px solid var(--rel-mid);  }
 .chip button {
-  border: 0; background: transparent; color: var(--text-muted); cursor: pointer;
-  font-size: 12px; line-height: 1; padding: 2px 4px; border-radius: 999px;
+  border: 0; background: transparent; color: inherit; opacity: 0.55; cursor: pointer;
+  font-size: 11px; line-height: 1; padding: 2px 4px; border-radius: 3px;
 }
-.chip button:hover { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
+.chip button:hover { opacity: 1; background: color-mix(in srgb, currentColor 12%, transparent); }

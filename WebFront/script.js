@@ -1259,7 +1259,7 @@ function renderConversa() {
   });
   el.promptInicial.placeholder = conversaInicial.length
     ? 'Continuar a conversa (ex.: agora me dê termos mais específicos)'
-    : 'Prompt inicial (ex.: quero o contexto do domínio X, com os conceitos principais)';
+    : 'Descreva a área e peça o contexto do domínio. Ex.: saúde materno-infantil; "natal" é o período do parto, não o feriado.';
   selecionarFase1('');
 }
 
@@ -2887,6 +2887,11 @@ document.addEventListener('keydown', e => {
   };
   const salva = Number(localStorage.getItem('sphere-sidebar-w'));
   if (salva) aplicar(salva);
+  // Janela ficou mais estreita que a barra salva: encolhe em vez de estourar a tela.
+  window.addEventListener('resize', () => {
+    const atual = parseInt(getComputedStyle(app).getPropertyValue('--sidebar-w'), 10);
+    if (atual > window.innerWidth * 0.7) app.style.setProperty('--sidebar-w', Math.round(window.innerWidth * 0.7) + 'px');
+  });
   barra.addEventListener('pointerdown', e => {
     barra.setPointerCapture(e.pointerId);
     barra.classList.add('arrastando');

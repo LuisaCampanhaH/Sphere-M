@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist+Mono:wght@300;400;500&family=Geist:wght@300;400;500;600&display=swap"
     rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=10" />
+  <link rel="stylesheet" href="style.css?v=11" />
 </head>
 
 <body>
@@ -87,23 +87,6 @@
         <div id="phase1-panel">
           <div class="section-label">
             <span class="section-label-num">01</span>
-            Conversa inicial
-          </div>
-          <div id="conversa-inicial">
-            <div id="conversa-lista"></div>
-            <div id="selecao-acoes" class="vazia">
-              <span id="selecao-texto"></span>
-              <button type="button" data-grupo="teto" class="btn-ghost">→ teto</button>
-              <button type="button" data-grupo="piso" class="btn-ghost">→ piso</button>
-              <button type="button" data-grupo="rel" class="btn-ghost">→ relacionados</button>
-            </div>
-            <textarea id="prompt-inicial" rows="4" spellcheck="false"></textarea>
-            <div id="conversa-erro" hidden>⚠ Falha na API — edite o prompt e envie de novo.</div>
-            <button id="enviar-inicial-btn" type="button" class="btn-primary">Enviar</button>
-          </div>
-
-          <div class="section-label">
-            <span class="section-label-num">02</span>
             Definir grupos
           </div>
 
@@ -131,6 +114,22 @@
             <input type="text" id="input-rel" placeholder="ex: dieta, exercício" />
             <div class="chips" id="chips-rel"></div>
           </div>
+          <div class="field-group" id="conversa-inicial">
+            <label for="prompt-inicial">
+              <span class="label-chip ctx">conversa com a IA</span>
+              <span class="label-optional">opcional</span>
+            </label>
+            <div id="conversa-lista"></div>
+            <div id="selecao-acoes" class="vazia">
+              <span id="selecao-texto"></span>
+              <button type="button" data-grupo="teto" class="btn-ghost">→ teto</button>
+              <button type="button" data-grupo="piso" class="btn-ghost">→ piso</button>
+              <button type="button" data-grupo="rel" class="btn-ghost">→ relacionados</button>
+            </div>
+            <textarea id="prompt-inicial" rows="4" spellcheck="false"></textarea>
+            <div id="conversa-erro" hidden>⚠ Falha na API — edite o prompt e envie de novo.</div>
+            <button id="enviar-inicial-btn" type="button" class="btn-ghost">Enviar para a IA</button>
+          </div>
           <div class="actions">
             <button id="start-btn" class="btn-primary">
               <span>Gerar grafo</span>
@@ -144,7 +143,7 @@
         <div id="phase2-panel">
           <div id="phase2-header">
             <div class="section-label" style="margin-bottom:0">
-              <span class="section-label-num">03</span>
+              <span class="section-label-num">02</span>
               Conexões
             </div>
             <button id="stop-btn" class="btn-stop">⏹ encerrar</button>
@@ -424,7 +423,7 @@
     window.Reg = criarDecisoes(window.grafoAdapter);
   </script>
   <script src="config.js"></script>
-  <script src="script.js?v=10"></script>
+  <script src="script.js?v=11"></script>
 </body>
 
 </html>

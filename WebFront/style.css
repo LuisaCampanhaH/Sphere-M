@@ -95,7 +95,7 @@ body {
 
 #app {
   display: grid;
-  grid-template-columns: 1fr 300px;
+  grid-template-columns: 1fr var(--sidebar-w, 300px);
   height: 100vh;
 }
 
@@ -335,6 +335,8 @@ canvas {
 
 /* ── Sidebar ────────────────────────────────── */
 #sidebar {
+  position: relative;
+  min-width: 0;
   background: var(--surface);
   border-left: 1px solid var(--border);
   display: flex;
@@ -614,7 +616,7 @@ input[type="text"]:focus {
   background: var(--surface);
 }
 
-#input-tipo-aof {
+#input-tipo-aof, #input-tipo-aof-destino {
   width: 100%;
   height: 38px;
   margin-top: 8px;
@@ -630,7 +632,7 @@ input[type="text"]:focus {
   cursor: pointer;
   transition: border-color 0.2s, box-shadow 0.2s, background 0.3s;
 }
-#input-tipo-aof:focus {
+#input-tipo-aof:focus, #input-tipo-aof-destino:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
   background: var(--surface);
@@ -1405,7 +1407,6 @@ button:active { transform: scale(0.98); }
   line-height: 1.65;
   color: var(--text);
   margin: 0;
-  white-space: pre-wrap;
   transition: color 0.3s;
 }
  
@@ -1526,7 +1527,7 @@ button:active { transform: scale(0.98); }
   border-color: var(--accent);
   color: #fff;
 }
-#meio-detalhes #input-tipo-aof { margin-top: 0; height: 34px; font-size: 13px; }
+#meio-detalhes #input-tipo-aof, #meio-detalhes #input-tipo-aof-destino { margin-top: 0; height: 34px; font-size: 13px; }
 #repeticao-acoes { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 #repeticao-acoes button { width: 100%; }
 
@@ -1580,3 +1581,69 @@ button:active { transform: scale(0.98); }
 #ajuda-card dl { margin: 0; font-size: 13px; line-height: 1.35; }
 #ajuda-card dt { font-weight: 600; color: var(--text); }
 #ajuda-card dd { margin: 0 0 8px; color: var(--text-2); }
+
+/* ── Conversa com a IA: prompt do par, sugestão, avisos e ajustes ── */
+#prompt-par { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+#prompt-par textarea {
+  width: 100%;
+  resize: vertical;
+  font-family: 'Geist Mono', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border2);
+  background: var(--surface2);
+  color: var(--text);
+}
+#enviar-btn { width: 100%; }
+#ia-sugestao { margin-top: 8px; }
+.chip-sugestao {
+  font-family: 'Geist Mono', monospace;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1.5px solid var(--meio);
+  background: transparent;
+  color: var(--meio);
+  cursor: pointer;
+}
+.chip-sugestao:hover { background: var(--meio); color: #fff; }
+#ia-relacao-manual-box { display: none; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--text-muted); }
+#tipo-forcado-aviso { margin: 0; font-size: 11px; line-height: 1.4; color: var(--text-muted); }
+.cfg-ia { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; font-size: 13px; }
+.cfg-ia input[type="number"] { width: 56px; }
+
+/* ── Barra lateral redimensionável ── */
+#sidebar-resizer {
+  position: absolute;
+  top: 0; bottom: 0; left: -4px;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 20;
+}
+#sidebar-resizer:hover, #sidebar-resizer.arrastando { background: var(--accent); opacity: 0.35; }
+body.redimensionando { user-select: none; cursor: col-resize; }
+
+/* ── Resposta da IA renderizada (markdown simples) ── */
+#ai-result-text p, #ai-result-text h4, #ai-result-text ul, #ai-result-text ol { margin: 0 0 8px; }
+#ai-result-text h4 { font-size: 14px; font-weight: 600; margin-top: 12px; }
+#ai-result-text ul, #ai-result-text ol { padding-left: 20px; }
+#ai-result-text li { margin-bottom: 3px; }
+#ai-result-text table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 8px 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+#ai-result-text th, #ai-result-text td {
+  border: 1px solid var(--border2);
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+  min-width: 90px;
+}
+#ai-result-text th { background: color-mix(in srgb, var(--accent) 12%, transparent); font-weight: 600; }
+#ai-result-text tr:nth-child(even) td { background: color-mix(in srgb, var(--text) 3%, transparent); }

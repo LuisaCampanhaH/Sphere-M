@@ -34,6 +34,18 @@ const el = {
   tipoAofEscolha: document.getElementById('input-tipo-aof'),
   repeticaoAcoes: document.getElementById('repeticao-acoes'),
   meioDetalhes: document.getElementById('meio-detalhes'),
+  promptCard: document.getElementById('prompt-par'),
+  promptPar: document.getElementById('prompt-par-texto'),
+  enviarBtn: document.getElementById('enviar-btn'),
+  iaSugestao: document.getElementById('ia-sugestao'),
+  relacaoManualBox: document.getElementById('ia-relacao-manual-box'),
+  relacaoManual: document.getElementById('ia-relacao-manual'),
+  tipoAofDestino: document.getElementById('input-tipo-aof-destino'),
+  tipoOrigemLabel: document.getElementById('tipo-origem-label'),
+  tipoDestinoLabel: document.getElementById('tipo-destino-label'),
+  tipoForcadoAviso: document.getElementById('tipo-forcado-aviso'),
+  cfgK: document.getElementById('cfg-k'),
+  cfgAuto: document.getElementById('cfg-auto'),
 };
 
 window.addEventListener('resize', () => {   
@@ -129,7 +141,7 @@ let historicoPorRodada = [];
 let rodadaEInicio = 0;
 let paresAvaliadosRodada = 0;
 let paresAceitosRodada = 0;
-let _aiLastHasRelation = false;
+let _aiLastHasRelation = null;   // true | false | null (IA não seguiu a convenção e o usuário não marcou)
 let _aiJaContabilizado = false;
 
 function _iniciarRodadaStats() {
@@ -1070,11 +1082,13 @@ function pathToString(startId, endId) {
 
 let _aiCurrentPair = null; 
 let _aiLastMeio = null; 
-let _aiLastTipoAof = null; 
+let _conv = null;               // convenções lidas da última resposta (null = sem resposta exibida)
+let _aiRelacaoManual = false;
+let _trocasPar = [];            // trocas (prompt/resposta) do par atual
+const turnosPares = [];         // última troca de cada par já avaliado
+let kContexto = 0;              // últimos K pares enviados como contexto
+let autoEnvio = false;
 
-// Versão do prompt enviado à IA. Vai em cada JSON exportado: sessões feitas
-// com versões diferentes não têm Precisão da IA comparável (o experimento mudou).
-const PROMPT_VERSAO = 2;
 // Contexto do domínio escrito pela pesquisadora na fase 1. Substitui as
 // notas fixas que existiam aqui (ex.: "natal" ≠ feriado): vale para qualquer domínio.
 let contextoDominio = '';
@@ -1107,8 +1121,12 @@ function renderNaturezaEscolha() {
 function resetarCartaoMeio() {
   naturezaEscolhida = null;
   renderNaturezaEscolha();
-  if (el.tipoAofEscolha) el.tipoAofEscolha.value = '';
-  if (el.repeticaoAcoes) el.repeticaoAcoes.style.display = 'none';
+  el.tipoAofEscolha.value = '';
+  el.tipoAofDestino.value = '';
+  el.tipoForcadoAviso.hidden = true;
+  el.relacaoManualBox.style.display = 'none';
+  el.iaSugestao.replaceChildren();
+  el.repeticaoAcoes.style.display = 'none';
 }
 function mostrarAcoesRepeticao(label) {
   const b = document.getElementById('reaproveitar-btn');
@@ -1117,165 +1135,12 @@ function mostrarAcoesRepeticao(label) {
   b.dataset.label = label;
   el.repeticaoAcoes.style.display = 'flex';
 }
-function setAILoadingText(texto) {
-  const s = document.getElementById('ai-loading-text');
-  if (s) s.textContent = texto;
-}
 function atualizarContadorContexto() {
   const c = document.getElementById('contexto-contador');
   if (c && el.inputContexto) c.textContent = `${el.inputContexto.value.length} / 6000`;
 }
 
 const TIPOS_AOF = ['é-um', 'é-parte-de', 'é-composto-por', 'é-uma-variação-de', 'é-um-atributo-de', 'é-um-componente-de', 'é-um-elemento-de', 'é-caracterizado-por'];
-
-async function fetchComRetry(url, options, tentativas = 4) {
-  for (let i = 0; i < tentativas; i++) {
-    const resp = await fetch(url, options);
-    if (resp.status !== 429) return resp;
-
-    const retryAfter = Number(resp.headers.get('retry-after'));
-    const espera = retryAfter > 0 ? retryAfter * 1000 : 3000 * Math.pow(2, i);
-    console.warn(`429: tentando de novo em ${espera / 1000}s (tentativa ${i + 1}/${tentativas})`);
-    await new Promise(r => setTimeout(r, espera));
-  }
-  return fetch(url, options);
-}
-
-async function callAI(labelGi, labelEi, evitar = []) {
-  const conceitosGrafo = nodes.map(nd => nd.label).filter(l => l !== labelGi && l !== labelEi);
-  const conceitosStr = conceitosGrafo.length ? conceitosGrafo.join(', ') : '(nenhum ainda)';
-  const contextoBloco = contextoDominio
-    ? `CONTEXTO DO DOMÍNIO (escrito pela pesquisadora; é a referência que fixa o sentido dos termos e prevalece sobre o uso cotidiano das palavras):\n"""\n${contextoDominio}\n"""`
-    : 'CONTEXTO DO DOMÍNIO: não informado. Deduza o domínio pelos conceitos já presentes no grafo.';
-  const evitarStr = evitar.length
-    ? `\nNa tentativa anterior você sugeriu ${evitar.map(x => `"${x}"`).join(', ')}, que JÁ EXISTE no grafo. Escolha um conceito diferente.`
-    : '';   
-  const domainContext = [...E].filter(el => el !== labelGi && el !== labelEi).join(', ');   
-  const meiosExistentes = nodes.filter(nd => nd.group === 'meio').map(nd => nd.label);   
-  const meiosStr = meiosExistentes.length ? meiosExistentes.join(', ') : '(nenhum ainda)';   
-  const systemPrompt = `Você é um ontólogo de domínio e analista de sistemas complexos aplicando o método Sphere-M. Seu valor está em revelar o que um leigo, e até um profissional júnior, NÃO enxergaria: as estruturas intermediárias, ocultas, que de fato conectam dois conceitos.
-
-ETAPA 0 - DESAMBIGUAÇÃO
-Nunca assuma o sentido mais comum de uma palavra. Fixe, para cada termo do par, o sentido compatível com o domínio informado e com os conceitos já usados no grafo. Só depois avalie a relação.
-${contextoBloco}
-
-TAREFA
-Conectar "${labelGi}" e "${labelEi}" por UM conceito intermediário (o "meio"), de forma que "${labelGi}" se ligue ao meio e o meio se ligue a "${labelEi}", cada ligação usando um tipo AOF:
-${TIPOS_AOF.join(' | ')}
-
-NATUREZA DO MEIO (regra rígida)
-O meio deve ser OBRIGATORIAMENTE uma Classe ou um Objeto:
-- Classe: categoria geral de coisas que possuem vários exemplares (ex.: "Protocolo", "Instituição", "Registro").
-- Objeto: entidade concreta e identificável do domínio (ex.: "Prontuário", "Cartão de vacina", "Calendário letivo").
-É PROIBIDO como meio:
-- processos, ações ou eventos (ex.: "abandono", "adesão", "progressão", "intervenção");
-- estados, qualidades ou propriedades (ex.: "vulnerabilidade", "motivação", "equilíbrio");
-- instâncias únicas ou nomes próprios;
-- frases ou expressões com verbo.
-Teste: você consegue dizer "um(a) X" e "vários X" e apontar exemplos no mundo? Se sim, é Classe/Objeto. Se X descreve "como algo está" ou "o que acontece", rejeite.
-
-NÃO-OBVIEDADE (regra rígida)
-Antes de responder, gere internamente pelo menos 4 candidatos a meio e depois:
-1. Descarte o primeiro que lhe veio à mente e qualquer candidato que seja a associação típica de senso comum entre os dois termos.
-2. Teste do leigo: se uma pessoa sem formação na área citaria esse meio em 5 segundos, descarte.
-3. Prefira meios estruturais que pertencem a outra camada do sistema (institucional, legal, econômica, logística, tecnológica, documental) e que os dois conceitos compartilham sem que isso seja percebido de imediato. O melhor meio explica POR QUE os dois conceitos se ligam, e não apenas QUE se ligam.
-4. Dentre os candidatos que sobreviveram, escolha o menos óbvio.
-
-ANCORAGEM (regra rígida)
-Não-óbvio NÃO significa inventado. O meio escolhido deve ser algo que um especialista da área reconheceria como real e relevante. Nunca fabrique entidades, siglas, leis ou instrumentos que você não tenha certeza de que existem. Responda RELAÇÃO: NÃO apenas se, depois de todos os passos, não restar nenhum candidato real e defensável.
-
-REPETIÇÃO (regra rígida)
-Conceitos que já existem no grafo, em qualquer papel: ${conceitosStr}.
-O meio NÃO pode ser nenhum deles, nem sinônimo, flexão (singular/plural, masculino/feminino) ou paráfrase de um deles. Também não pode ser "${labelGi}" nem "${labelEi}".${evitarStr}
-
-FORMATO
-Responda exatamente neste layout, em texto puro (sem markdown, sem asteriscos, sem nada antes ou depois):
-
-RELAÇÃO: SIM ou NÃO
-CONCEITO_MEIO: <1 a 3 palavras, substantivo; "-" se RELAÇÃO for NÃO>
-NATUREZA: <Classe ou Objeto; "-" se RELAÇÃO for NÃO>
-TIPO_AOF: <um tipo da lista acima; "-" se RELAÇÃO for NÃO>
-JUSTIFICATIVA: <2 a 3 frases: (1) o que é o meio e por que um leigo não o veria; (2) como "${labelGi}" se liga a ele; (3) como ele se liga a "${labelEi}">`;   
-  const userPrompt = `Domínio: ${domainContext || '(sem outros elementos ainda)'}\n\nPar a analisar: "${labelGi}" e "${labelEi}".\nLembrete: antes de decidir a relação, confirme o sentido de cada termo do par usando o domínio acima, não o sentido mais comum da palavra fora desse contexto.`;   
-  const apiKey = window.APP_CONFIG?.GROQ_API_KEY;
-  if (!apiKey) return null;   
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 120000);
-
-    const response = await fetchComRetry('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: 'openai/gpt-oss-120b',
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user',   content: userPrompt   },
-        ],
-        temperature: 0.6,
-        max_tokens: 2000,
-        reasoning_effort: 'medium',
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
-
-    if (!response.ok) {
-      console.error('Erro da API:', response.status, await response.text());
-      return null;
-    }
-
-    const data = await response.json();
-    return data?.choices?.[0]?.message?.content ?? null;
-  } catch (err) {
-    console.error('Falha na chamada:', err);
-    return null;
-  }
-}
-
-// Chama a IA e, se a sugestão já existir no grafo, pede de novo UMA vez
-// proibindo esse termo. Devolve o texto da última resposta (null = falha).
-async function consultarIASemRepetir(labelA, labelB) {
-  let texto = await callAI(labelA, labelB);
-  if (texto === null) return null;
-  const p = parseAIResponse(texto);
-  if (p.hasRelation && p.meio && conceitoExistente(p.meio)) {
-    setAILoadingText(`A IA repetiu "${p.meio}". Pedindo outra sugestão…`);
-    const texto2 = await callAI(labelA, labelB, [p.meio]);
-    if (texto2 !== null) texto = texto2;
-  }
-  return texto;
-}
-
-function parseAIResponse(text) {   
-  if (!text) return { hasRelation: false, meio: null, tipoAof: null, justificativa: '' };   
-  const grab = (label) => {     
-    const m = text.match(new RegExp('(?:' + label + ')\\s*:\\s*(.+)', 'i'));     
-    return m && m[1] ? m[1].trim().replace(/^["'-]+|["'-]+$/g, '').trim() : '';   
-  };   
-  const relacaoRaw = grab('RELAÇÃO|RELACAO');   
-  if (relacaoRaw) {     
-    const hasRelation = /^sim/i.test(relacaoRaw);     
-    const meioRaw = grab('CONCEITO_MEIO|CONCEITO MEIO');     
-    const tipoRaw = grab('TIPO_AOF|TIPO AOF');
-    const natRaw = grab('NATUREZA');     
-    const justRaw = grab('JUSTIFICATIVA') || text;     
-    return {       
-      hasRelation,       
-      meio: hasRelation && meioRaw && meioRaw !== '-' ? meioRaw : null,       
-      tipoAof: hasRelation && tipoRaw && tipoRaw !== '-' ? tipoRaw : null,
-      natureza: hasRelation ? normalizarNatureza(natRaw) : null,       
-      justificativa: justRaw,     
-    };   
-  }
-  const negatives = ['não há relação', 'não existe relação', 'não possuem relação', 'sem relação'];   
-  const lower = text.toLowerCase();   
-  const hasRelation = !negatives.some(phrase => lower.includes(phrase));   
-  return { hasRelation, meio: null, tipoAof: null, justificativa: text }; 
-}
 
 function showAIIdle() {   
   _setAIState('idle');   
@@ -1284,46 +1149,86 @@ function showAIIdle() {
 
 function showAILoading() {   
   _setAIState('loading');
-  setAILoadingText('Consultando IA…');   
+  _conv = null;
   el.aiHint.style.display = 'none'; 
 }
 
 function showAIError() {   
   _setAIState('error');   
+  _conv = null;
   el.aiHint.style.display = 'none'; 
 }
 
 let _aiWordList = []; 
 let _aiSelectedIdx = new Set(); 
 
-function renderClickableJustificativa(text) {   
-  const container = document.getElementById('ai-result-text');   
-  container.innerHTML = '';   
-  _aiWordList = [];   
-  _aiSelectedIdx = new Set();   
-  const tokens = text.split(/(\s+)/);   
-  tokens.forEach(token => {     
-    if (!token) return;     
-    if (/^\s+$/.test(token)) {       
-      container.appendChild(document.createTextNode(token));       
-      return;     
-    }     
-    const m = token.match(/^([^\p{L}\p{N}]*)([\p{L}\p{N}][\p{L}\p{N}-]*)?([^\p{L}\p{N}]*)$/u);     
-    if (!m || !m[2]) {       
-      container.appendChild(document.createTextNode(token));       
-      return;     
-    }     
-    const [, pre, word, pos] = m;     
-    if (pre) container.appendChild(document.createTextNode(pre));     
-    const span = document.createElement('span');     
-    span.className = 'ai-word';     
-    span.textContent = word;     
-    const idx = _aiWordList.length;     
-    _aiWordList.push(word);     
-    span.addEventListener('click', () => toggleAIWord(idx, span));     
-    container.appendChild(span);     
-    if (pos) container.appendChild(document.createTextNode(pos));   
-  }); 
+// Resposta da IA: markdown simples (tabela, título, lista, **negrito**, *itálico*, <br>)
+// desenhado em elementos; cada palavra continua clicável.
+function palavrasClicaveis(pai, texto) {
+  texto.split(/(\s+)/).forEach(token => {
+    if (!token) return;
+    const m = /^\s+$/.test(token) ? null : token.match(/^([^\p{L}\p{N}]*)([\p{L}\p{N}][\p{L}\p{N}-]*)?([^\p{L}\p{N}]*)$/u);
+    if (!m || !m[2]) { pai.appendChild(document.createTextNode(token)); return; }
+    const [, pre, word, pos] = m;
+    if (pre) pai.appendChild(document.createTextNode(pre));
+    const span = document.createElement('span');
+    span.className = 'ai-word';
+    span.textContent = word;
+    const idx = _aiWordList.length;
+    _aiWordList.push(word);
+    span.addEventListener('click', () => toggleAIWord(idx, span));
+    pai.appendChild(span);
+    if (pos) pai.appendChild(document.createTextNode(pos));
+  });
+}
+
+function inlineMd(pai, texto) {
+  texto.split(/(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|<br\s*\/?>)/i).forEach(parte => {
+    if (!parte) return;
+    if (/^<br/i.test(parte)) { pai.appendChild(document.createElement('br')); return; }
+    const negrito = parte.match(/^\*\*(.+)\*\*$/), italico = parte.match(/^\*(.+)\*$/);
+    const alvo = negrito ? pai.appendChild(document.createElement('strong'))
+      : italico ? pai.appendChild(document.createElement('em')) : pai;
+    palavrasClicaveis(alvo, negrito ? negrito[1] : italico ? italico[1] : parte);
+  });
+}
+
+const celulasMd = linha => linha.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+
+function renderClickableJustificativa(text) {
+  const container = document.getElementById('ai-result-text');
+  container.replaceChildren();
+  _aiWordList = [];
+  _aiSelectedIdx = new Set();
+  const linhas = text.split('\n');
+  const novo = (tag, pai = container) => pai.appendChild(document.createElement(tag));
+  for (let n = 0; n < linhas.length; n++) {
+    const l = linhas[n].trim();
+    if (!l) continue;
+    if (l.startsWith('|')) {
+      const bloco = [];
+      while (n < linhas.length && linhas[n].trim().startsWith('|')) bloco.push(linhas[n++].trim());
+      n--;
+      const sep = bloco.findIndex(b => /^\|?[\s:|-]+\|?$/.test(b) && b.includes('-'));
+      const tabela = novo('table');
+      bloco.forEach((b, k) => {
+        if (k === sep) return;
+        const tr = novo('tr', tabela);
+        celulasMd(b).forEach(c => inlineMd(novo(sep > 0 && k < sep ? 'th' : 'td', tr), c));
+      });
+    } else if (/^(#{1,6})\s+/.test(l)) {
+      inlineMd(novo('h4'), l.replace(/^#{1,6}\s+/, ''));
+    } else if (/^([-*•]|\d+[.)])\s+/.test(l)) {
+      const ordenada = /^\d/.test(l);
+      const lista = novo(ordenada ? 'ol' : 'ul');
+      while (n < linhas.length && /^([-*•]|\d+[.)])\s+/.test(linhas[n].trim())) {
+        inlineMd(novo('li', lista), linhas[n++].trim().replace(/^([-*•]|\d+[.)])\s+/, ''));
+      }
+      n--;
+    } else {
+      inlineMd(novo('p'), l);
+    }
+  }
 }
 
 function toggleAIWord(idx, span) {   
@@ -1337,61 +1242,98 @@ function toggleAIWord(idx, span) {
   if (_aiSelectedIdx.size) {     
     const ordenado = [..._aiSelectedIdx].sort((a, b) => a - b).map(i => _aiWordList[i]);     
     const texto = ordenado.join(' ');
-    el.inputMeio.value = texto;
-    _aiLastMeio = texto;
+    escolherMeio(texto);
   }
 }
 
-function showAIResult(parsed) {   
-  _setAIState('result');   
-  _aiLastHasRelation = parsed.hasRelation;
-if (!_aiJaContabilizado) {
-  _aiJaContabilizado = true;
-  if (parsed.hasRelation) paresIaSim++;
+function nosDoPar() {
+  const [a, b] = GE[pairIdx] || [];
+  const nA = nodes.find(n => n.label === a), nB = nodes.find(n => n.label === b);
+  return nA && nB ? orientarPar(nA, nB) : null;
 }
-  let displayText = parsed.justificativa || '';   
-  if (parsed.hasRelation && parsed.tipoAof) {     
-    displayText = `[${parsed.tipoAof}] ${displayText}`;   
+
+async function enviarPar() {
+  const prompt = el.promptPar.value.trim();
+  if (!prompt || !_aiCurrentPair) return;
+  const sessao = sessionId, par = _aiCurrentPair;
+  showAILoading();
+  el.enviarBtn.disabled = true;
+  const texto = await Conversa.enviar(Conversa.montarMensagens({
+    conversaInicial: contextoDominio ? [{ role: 'user', content: contextoDominio }] : [],
+    turnosAnteriores: turnosPares, promptAtual: prompt, K: kContexto,
+  }));
+  if (finished || sessionId !== sessao || par !== _aiCurrentPair) return;
+  el.enviarBtn.disabled = false;
+  if (texto === null) { showAIError(); return; }
+  _trocasPar.push({ promptEnviado: prompt, resposta: texto });
+  showAIResult(texto);
+}
+
+function registrarRelacao(v) {
+  _aiLastHasRelation = v;
+  if (v === true && !_aiJaContabilizado) { _aiJaContabilizado = true; paresIaSim++; }
+}
+
+function escolherMeio(texto) {
+  el.inputMeio.value = texto;
+  avisarRepeticao();
+  avisarTipoForcado();
+}
+
+// Avisa (sem bloquear) quando o meio digitado já existe no grafo com outra grafia.
+function avisarRepeticao() {
+  const dup = parseList(el.inputMeio.value).map(l => [l, conceitoExistente(l)]).find(([l, n]) => n && n.label !== l)?.[1];
+  el.repeticaoAcoes.style.display = dup ? 'flex' : 'none';
+  if (dup) mostrarAcoesRepeticao(dup.label);
+  el.aiHint.textContent = dup
+    ? `"${dup.label}" já está no grafo. Reaproveite o nó ou digite outro conceito.`
+    : 'Clique nas palavras do texto (ou na sugestão da IA) para montar o conceito do meio.';
+  el.aiHint.style.display = dup || _conv ? 'block' : 'none';
+}
+
+// Mostra no cartão quando a regra Classe/Objeto ⇒ é-um vai gravar um tipo diferente do escolhido.
+function avisarTipoForcado() {
+  const par = nosDoPar();
+  const label = parseList(el.inputMeio.value)[0];
+  const meio = { tagNatureza: findNode(label)?.tagNatureza || naturezaEscolhida };
+  const linhas = !par || !label ? [] : [
+    [tipoRelacaoPorNatureza(par[0], meio), el.tipoAofEscolha.value, `${par[0].label} → ${label}`],
+    [tipoRelacaoPorNatureza(meio, par[1]), el.tipoAofDestino.value, `${label} → ${par[1].label}`],
+  ].filter(([forcado, escolhido]) => forcado && forcado !== escolhido)
+    .map(([forcado, escolhido, rotulo]) => `${rotulo}: será "${forcado}" (regra Classe/Objeto)${escolhido ? `, não "${escolhido}"` : ''}`);
+  el.tipoForcadoAviso.textContent = linhas.join(' · ');
+  el.tipoForcadoAviso.hidden = !linhas.length;
+}
+
+function showAIResult(texto) {
+  _setAIState('result');
+  _conv = Conversa.lerConvencoes(texto);
+  _aiLastMeio = _conv.meioSugerido;
+  _aiRelacaoManual = _conv.indicouRelacao === null;
+  el.relacaoManualBox.style.display = _aiRelacaoManual ? 'flex' : 'none';
+  el.relacaoManual.value = '';
+  registrarRelacao(_conv.indicouRelacao);
+  renderClickableJustificativa(texto);
+  const badge = document.getElementById('ai-relation-badge');
+  badge.textContent = _conv.indicouRelacao === null ? '' : _conv.indicouRelacao ? 'Relação encontrada' : 'Sem relação';
+  badge.className = _conv.indicouRelacao === null ? '' : _conv.indicouRelacao ? 'found' : 'not-found';
+  el.iaSugestao.replaceChildren();
+  if (_conv.meioSugerido) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'chip-sugestao';
+    chip.textContent = `IA sugeriu: ${_conv.meioSugerido}`;
+    chip.addEventListener('click', () => escolherMeio(_conv.meioSugerido));
+    el.iaSugestao.appendChild(chip);
   }
-  renderClickableJustificativa(displayText);   
-  const badge = document.getElementById('ai-relation-badge');   
-  if (parsed.hasRelation) {     
-    badge.textContent = 'Relação encontrada';     
-    badge.className = 'found';   
-  } else {     
-    badge.textContent = 'Sem relação';     
-    badge.className = 'not-found';   
-  }
-  const hintEl = el.aiHint;   
-  const inputEl = el.inputMeio;   
-  const meioLimpo = parsed.meio ? parsed.meio.replace(/\*+/g, '').trim() : null;
-  _aiLastMeio = parsed.hasRelation ? meioLimpo : null;
-  _aiLastTipoAof = (parsed.hasRelation && TIPOS_AOF.includes(parsed.tipoAof)) ? parsed.tipoAof : null;
-  naturezaEscolhida = parsed.hasRelation ? (parsed.natureza || null) : null;
-  renderNaturezaEscolha();
-  if (el.tipoAofEscolha) el.tipoAofEscolha.value = _aiLastTipoAof || '';
-  const jaExiste = parsed.meio ? conceitoExistente(parsed.meio) : null;
-  if (parsed.hasRelation && parsed.meio && jaExiste) {     
-    hintEl.textContent = `A IA repetiu "${parsed.meio}", que já está no grafo como "${jaExiste.label}". Reaproveite o nó ou digite outro conceito.`;
-    mostrarAcoesRepeticao(jaExiste.label);     
-    hintEl.style.display = 'block';     
-    if (inputEl && !inputEl.classList.contains('is-extra')) inputEl.value = '';   
-  } else if (parsed.hasRelation && parsed.meio) {     
-    hintEl.textContent = `A IA sugeriu "${parsed.meio}" como conceito do meio (tipo AOF: ${_aiLastTipoAof || 'não identificado'}).`;     
-    hintEl.style.display = 'block';     
-    if (inputEl && !inputEl.classList.contains('is-extra')) inputEl.value = meioLimpo || ''; 
-  } else if (parsed.hasRelation) {     
-    hintEl.textContent = 'Leia a justificativa acima e digite abaixo o conceito que conecta os dois elementos.';     
-    hintEl.style.display = 'block';   
-  } else {     
-    hintEl.style.display = 'none'; 
-  }
+  el.enviarBtn.textContent = 'Reenviar';
+  avisarRepeticao();
 }
 
 function _setAIState(state) {   
   ['idle', 'loading', 'result', 'error'].forEach(s => {     
-    const el = document.getElementById(`ai-${s}`);     
-    if (el) el.style.display = s === state ? (state === 'result' ? 'block' : 'flex') : 'none';   
+    const bloco = document.getElementById(`ai-${s}`);     
+    if (bloco) bloco.style.display = s === state ? (state === 'result' ? 'block' : 'flex') : 'none';   
   }); 
 }
 
@@ -1404,6 +1346,7 @@ async function updatePairUI() {
     G = new Set(tempG);     
     tempG = new Set();     
     el.pairPrompt.style.opacity = '0.4';     
+    el.promptCard.style.display = 'none';
     el.inputMeio.disabled = true;     
     el.confirmBtn.disabled = true;     
     el.skipBtn.disabled = true;     
@@ -1439,9 +1382,10 @@ async function updatePairUI() {
   if (el.meioDetalhes) el.meioDetalhes.style.display = '';   
   el.progressBar.style.width = `${(pairIdx / GE.length) * 100}%`;   
   el.inputMeio.value = '';   
-  el.inputMeio.disabled = true;      
-  el.confirmBtn.disabled = true;   
-  el.skipBtn.disabled = false;       
+  el.inputMeio.disabled = false;
+  el.confirmBtn.disabled = false;
+  el.skipBtn.disabled = false;
+  el.promptCard.style.display = '';
   el.doneMsg.style.display = 'none';   
   el.completeMsg.style.display = 'none';   
   el.finishedMsg.style.display = 'none';   
@@ -1466,87 +1410,69 @@ async function updatePairUI() {
   if (nb) nb.highlight = true;   
   startSim(200);   
   _aiJaContabilizado = false;
+  _aiLastHasRelation = null;
+  _aiLastMeio = null;
+  _aiRelacaoManual = false;
+  _conv = null;
+  _trocasPar = [];
   resetarCartaoMeio();
-  showAILoading();   
-  const currentSession = sessionId;   
-  const aiText = await consultarIASemRepetir(labelA, labelB);   
-  if (finished || sessionId !== currentSession) return;   
-  if (aiText === null) {
-    showAIError();
-    el.inputMeio.disabled = false;
-    el.confirmBtn.disabled = false;
-    el.skipBtn.disabled = false;
-    return;
-  }
-  try {
-    showAIResult(parseAIResponse(aiText));
-  } catch (err) {
-    showAIError();
-    el.inputMeio.disabled = false;
-    el.confirmBtn.disabled = false;
-    el.skipBtn.disabled = false;
-    return;
-  }
-  el.inputMeio.disabled = false;
-  el.confirmBtn.disabled = false;
-  el.inputMeio.focus();
+  const par = nosDoPar();
+  el.tipoOrigemLabel.textContent = par ? `${par[0].label} → meio` : 'origem → meio';
+  el.tipoDestinoLabel.textContent = par ? `meio → ${par[1].label}` : 'meio → destino';
+  el.promptPar.value = Conversa.preencherTemplate(_aiCurrentPair);
+  el.enviarBtn.textContent = 'Enviar';
+  el.enviarBtn.disabled = false;
+  showAIIdle();
+  if (autoEnvio) enviarPar();
 }
 
-// Fluxo Teto -> Meio -> Piso
-function confirmPair() {   
-  if (finished) return;   
-  const raw = el.inputMeio?.value.trim();   
-  if (!raw) { advancePair(); return; }   
-  const humanoModificou = _aiLastMeio === null || raw !== _aiLastMeio;
-  const meios = raw.split(',').map(s => s.trim()).filter(Boolean);
-  const tipoEscolhido = (el.tipoAofEscolha && el.tipoAofEscolha.value) || null;   
-  if (!meios.length) { advancePair(); return; }   
-  
-  const [labelA, labelB] = GE[pairIdx];   
-  const nA = nodes.find(n => n.label === labelA);   
-  const nB = nodes.find(n => n.label === labelB);   
-  if (!nA || !nB) { advancePair(); return; }   
-  
-  // Define Teto e Piso
-  let gi = nA, ei = nB;   
-  if (nA.linkedToCeiling && nB.linkedToFloor) { gi = nA; ei = nB; }   
-  else if (nB.linkedToCeiling && nA.linkedToFloor) { gi = nB; ei = nA; }   
-  else if (nB.linkedToCeiling && !nA.linkedToCeiling) { gi = nB; ei = nA; }   
-  else if (nA.linkedToFloor && !nB.linkedToFloor) { gi = nB; ei = nA; }   
-  
-  if (edgeExists(gi.id, ei.id)) removeEdge(gi.id, ei.id);   
-  if (edgeExists(ei.id, gi.id)) removeEdge(ei.id, gi.id);   
-  
-  meios.forEach((label, idx) => {     
-    let nm = findNode(label);     
-    if (!nm) {       
-      const t = (idx + 1) / (meios.length + 1);       
-      const mx = gi.x * t + ei.x * (1 - t) + (Math.random() - 0.5) * 30;       
-      const my = gi.y * t + ei.y * (1 - t) + (Math.random() - 0.5) * 30;       
-      nm = createNode(label, 'meio', mx, my);       
-      tempG.add(label);       
-      E.add(label);     
-    }     
-    
+// Teto/origem primeiro: a ordem do par pode ser invertida conforme as marcas.
+function orientarPar(nA, nB) {
+  const inverte = !(nA.linkedToCeiling && nB.linkedToFloor) &&
+    ((nB.linkedToCeiling && nA.linkedToFloor) || (nB.linkedToCeiling && !nA.linkedToCeiling) || (nA.linkedToFloor && !nB.linkedToFloor));
+  return inverte ? [nB, nA] : [nA, nB];
+}
+
+function confirmPair() {
+  if (finished) return;
+  const meios = parseList(el.inputMeio.value);
+  const par = nosDoPar();
+  if (!meios.length || !par) { advancePair(); return; }
+  const [gi, ei] = par;
+  const humanoModificou = _aiLastMeio === null || el.inputMeio.value.trim() !== _aiLastMeio;
+  const tipoOrigem = el.tipoAofEscolha.value || null;
+  const tipoDestino = el.tipoAofDestino.value || null;
+
+  if (edgeExists(gi.id, ei.id)) removeEdge(gi.id, ei.id);
+  if (edgeExists(ei.id, gi.id)) removeEdge(ei.id, gi.id);
+
+  meios.forEach((label, idx) => {
+    let nm = findNode(label);
+    if (!nm) {
+      const t = (idx + 1) / (meios.length + 1);
+      const mx = gi.x * t + ei.x * (1 - t) + (Math.random() - 0.5) * 30;
+      const my = gi.y * t + ei.y * (1 - t) + (Math.random() - 0.5) * 30;
+      nm = createNode(label, 'meio', mx, my);
+      tempG.add(label);
+      E.add(label);
+    }
     // Natureza escolhida no cartão: só preenche, nunca sobrescreve a de um nó existente.
     if (naturezaEscolhida && !nm.tagNatureza) nm.tagNatureza = naturezaEscolhida;
-    // As arestas agora fluem de Teto -> Meio e de Meio -> Piso (Ajustado)
-    getOrCreateEdge(gi.id, nm.id, tipoEscolhido);     
-    getOrCreateEdge(nm.id, ei.id, tipoEscolhido);   
-  });   
+    getOrCreateEdge(gi.id, nm.id, tipoOrigem);
+    getOrCreateEdge(nm.id, ei.id, tipoDestino);
+  });
 
   pairsAccepted++;
   if (humanoModificou) pairsAccepted_modificados++;
   paresAceitosRodada++;
   if (_aiLastHasRelation) paresIaSimAceitos++;
-
-  _aiLastTipoAof = null;   
-  advancePair(); 
+  advancePair();
 }
 
 function advancePair() {   
   if (finished) return;  
   if (pairIdx < GE.length) paresAvaliadosRodada++;    
+  if (_trocasPar.length) turnosPares.push(_trocasPar[_trocasPar.length - 1]);
   pairIdx++;   
   updatePairUI();   
   startSim(300); 
@@ -1586,6 +1512,7 @@ function finishLoop() {
   finished = true;   
   nodes.forEach(n => { n.highlight = false; n.pulse = 0; });   
   el.pairPrompt.style.opacity = '0.4';   
+  el.promptCard.style.display = 'none';
   el.inputMeio.disabled = true;   
   el.confirmBtn.disabled = true;   
   el.skipBtn.disabled = true;   
@@ -1623,58 +1550,36 @@ el.stopBtn.addEventListener('click', finishLoop);
 document.getElementById('finish-btn').addEventListener('click', finishLoop); 
 document.getElementById('next-round-btn').addEventListener('click', startNextRound); 
 document.getElementById('continue-btn').addEventListener('click', continueLoop); 
-document.getElementById('ai-retry-btn').addEventListener('click', async () => {   
-  if (!_aiCurrentPair) return;   
-  const [labelA, labelB] = _aiCurrentPair;   
-  showAILoading();   
-  el.inputMeio.disabled = true;   
-  el.confirmBtn.disabled = true;   
-  resetarCartaoMeio();
-  const aiText = await consultarIASemRepetir(labelA, labelB);
-  if (aiText === null) {
-    showAIError();
-    el.inputMeio.disabled = false;
-    el.confirmBtn.disabled = false;
-    return;
-  }
-  try {
-    showAIResult(parseAIResponse(aiText));
-    el.inputMeio.disabled = false;
-    el.confirmBtn.disabled = false;
-    el.inputMeio.focus();
-  } catch (err) {
-    showAIError();
-    el.inputMeio.disabled = false;
-    el.confirmBtn.disabled = false;
-  }
-});
+document.getElementById('ai-retry-btn').addEventListener('click', enviarPar);
+el.enviarBtn.addEventListener('click', enviarPar);
 
 // ── Cartão do par: natureza e tipo AOF escolhidos na hora ──
-if (el.tipoAofEscolha) {
-  [['', 'sem tipo'], ...TIPOS_AOF.map(x => [x, x])].forEach(([v, rotulo]) => {
-    const o = document.createElement('option');
-    o.value = v; o.textContent = rotulo;
-    el.tipoAofEscolha.appendChild(o);
-  });
-  el.tipoAofEscolha.addEventListener('keydown', e => {
+[el.tipoAofEscolha, el.tipoAofDestino].forEach(sel => {
+  [['', 'sem tipo'], ...TIPOS_AOF.map(x => [x, x])].forEach(([v, rotulo]) => sel.add(new Option(rotulo, v)));
+  sel.addEventListener('change', avisarTipoForcado);
+  sel.addEventListener('keydown', e => {
     if (e.key === 'Enter')  { e.preventDefault(); confirmPair(); }
     if (e.key === 'Escape') { e.preventDefault(); advancePair(); }
   });
-}
+});
+el.inputMeio.addEventListener('input', () => { avisarRepeticao(); avisarTipoForcado(); });
+el.relacaoManual.addEventListener('change', () =>
+  registrarRelacao({ sim: true, nao: false }[el.relacaoManual.value] ?? null));
+el.cfgK.addEventListener('change', () => { kContexto = Math.max(0, parseInt(el.cfgK.value, 10) || 0); el.cfgK.value = kContexto; });
+el.cfgAuto.addEventListener('change', () => { autoEnvio = el.cfgAuto.checked; });
 el.naturezaEscolha?.querySelectorAll('button[data-natureza]').forEach(btn => {
   btn.addEventListener('click', () => {
     naturezaEscolhida = naturezaEscolhida === btn.dataset.natureza ? null : btn.dataset.natureza;
     renderNaturezaEscolha();
+    avisarTipoForcado();
   });
 });
 document.getElementById('reaproveitar-btn')?.addEventListener('click', e => {
-  el.inputMeio.value = e.currentTarget.dataset.label || '';
-  el.repeticaoAcoes.style.display = 'none';
+  escolherMeio(e.currentTarget.dataset.label || '');
   el.inputMeio.focus();
 });
 document.getElementById('digitar-outro-btn')?.addEventListener('click', () => {
-  el.inputMeio.value = '';
-  el.repeticaoAcoes.style.display = 'none';
+  escolherMeio('');
   el.inputMeio.focus();
 });
 el.inputContexto?.addEventListener('input', atualizarContadorContexto);
@@ -1715,8 +1620,10 @@ function resetAll() {
   rodadaEInicio = 0;
   paresAvaliadosRodada = 0;
   paresAceitosRodada = 0;
-  _aiLastHasRelation = false;
+  _aiLastHasRelation = null;
   _aiJaContabilizado = false;
+  _trocasPar = [];
+  turnosPares.length = 0;
   if (animFrame) { cancelAnimationFrame(animFrame); animFrame = null; }   
   el.phase1Panel.style.display = 'block';   
   el.phase2Panel.style.display = 'none';   
@@ -1831,7 +1738,10 @@ function buildSessionExport() {
     sphereM: {       
       version: 1,       
       exportedAt: new Date().toISOString(),
-      promptVersao: PROMPT_VERSAO,
+      templateVersao: Conversa.TEMPLATE_VERSAO,
+      K: kContexto,
+      modelo: Conversa.MODELO,
+      temperatura: Conversa.TEMPERATURA,
       contexto: contextoDominio,       
       round,       
       finished,       
@@ -2742,3 +2652,31 @@ document.addEventListener('keydown', e => {
     draw(); 
   }
 });
+
+// ── Barra lateral: arrastar a borda muda a largura (guardada no navegador) ──
+(function () {
+  const app = document.getElementById('app');
+  const barra = document.getElementById('sidebar-resizer');
+  const PADRAO = 300, MIN = 260;
+  const aplicar = w => {
+    app.style.setProperty('--sidebar-w', Math.round(Math.min(Math.max(w, MIN), window.innerWidth * 0.7)) + 'px');
+    window.dispatchEvent(new Event('resize'));
+  };
+  const salva = Number(localStorage.getItem('sphere-sidebar-w'));
+  if (salva) aplicar(salva);
+  barra.addEventListener('pointerdown', e => {
+    barra.setPointerCapture(e.pointerId);
+    barra.classList.add('arrastando');
+    document.body.classList.add('redimensionando');
+  });
+  barra.addEventListener('pointermove', e => {
+    if (barra.hasPointerCapture(e.pointerId)) aplicar(window.innerWidth - e.clientX);
+  });
+  barra.addEventListener('pointerup', e => {
+    barra.releasePointerCapture(e.pointerId);
+    barra.classList.remove('arrastando');
+    document.body.classList.remove('redimensionando');
+    localStorage.setItem('sphere-sidebar-w', parseInt(getComputedStyle(app).getPropertyValue('--sidebar-w'), 10));
+  });
+  barra.addEventListener('dblclick', () => { aplicar(PADRAO); localStorage.removeItem('sphere-sidebar-w'); });
+})();

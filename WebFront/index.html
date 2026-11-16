@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist+Mono:wght@300;400;500&family=Geist:wght@300;400;500;600&display=swap"
     rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=3" />
+  <link rel="stylesheet" href="style.css?v=7" />
 </head>
 
 <body>
@@ -61,6 +61,7 @@
 
     <!-- ── Sidebar (direita) ── -->
     <div id="sidebar">
+      <div id="sidebar-resizer" title="Arraste para alargar ou estreitar (duplo clique restaura)"></div>
 
       <!-- Header -->
       <div id="sidebar-header">
@@ -159,11 +160,17 @@
             <span class="pair-node" id="node-b-label">B</span>
           </div>
 
+          <!-- Prompt do par: o texto abaixo é exatamente o que vai para a API -->
+          <div id="prompt-par">
+            <textarea id="prompt-par-texto" rows="5" spellcheck="false" aria-label="Prompt enviado à IA para este par"></textarea>
+            <button id="enviar-btn" type="button" class="btn-primary">Enviar</button>
+          </div>
+
           <!-- Bloco da IA -->
           <div id="ai-block">
             <div id="ai-idle">
               <span id="ai-idle-icon">⬡</span>
-              <span id="ai-idle-text">A IA vai analisar o par quando ele aparecer</span>
+              <span id="ai-idle-text">Edite o prompt se quiser e clique em Enviar</span>
             </div>
 
             <div id="ai-loading" style="display:none">
@@ -177,7 +184,16 @@
                 <span id="ai-result-label">Análise ontológica</span>
                 <span id="ai-relation-badge"></span> <!-- Relação encontrada ou Sem relação -->
               </div>
-              <p id="ai-result-text"></p>
+              <div id="ai-result-text"></div>
+              <div id="ia-sugestao"></div>
+              <div id="ia-relacao-manual-box">
+                <label for="ia-relacao-manual">A IA indicou relação?</label>
+                <select id="ia-relacao-manual">
+                  <option value="">não sei</option>
+                  <option value="sim">sim</option>
+                  <option value="nao">não</option>
+                </select>
+              </div>
             </div>
 
             <div id="ai-error" style="display:none">
@@ -204,9 +220,14 @@
               </div>
             </div>
             <div class="meio-detalhe">
-              <label class="meio-detalhe-label" for="input-tipo-aof">tipo AOF</label>
+              <label class="meio-detalhe-label" for="input-tipo-aof" id="tipo-origem-label">origem → meio</label>
               <select id="input-tipo-aof"></select>
             </div>
+            <div class="meio-detalhe">
+              <label class="meio-detalhe-label" for="input-tipo-aof-destino" id="tipo-destino-label">meio → destino</label>
+              <select id="input-tipo-aof-destino"></select>
+            </div>
+            <p id="tipo-forcado-aviso" hidden></p>
           </div>
 
           <div id="phase2-actions">
@@ -280,6 +301,12 @@
           <button id="more-options-close" type="button" aria-label="Fechar mais opções">✕</button>
         </div>
         <div id="more-options-body">
+
+          <div class="cfg-ia">
+            <span class="legend-title">conversa com a IA</span>
+            <label>contexto: últimos <input type="number" id="cfg-k" min="0" max="20" value="0"> pares (0 = só o contexto inicial)</label>
+            <label><input type="checkbox" id="cfg-auto"> enviar automaticamente com o template</label>
+          </div>
 
           <!-- Legend -->
           <div id="legend" class="sidebar-collapsible">
@@ -372,8 +399,12 @@
     </div><!-- /more-options-overlay -->
 
   </div>
+  <script type="module">
+    import * as Conversa from './ia/conversa.js';
+    window.Conversa = Conversa;
+  </script>
   <script src="config.js"></script>
-  <script src="script.js?v=3"></script>
+  <script src="script.js?v=6"></script>
 </body>
 
 </html>

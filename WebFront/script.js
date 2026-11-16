@@ -1140,6 +1140,11 @@ function mostrarAcoesRepeticao(label) {
   el.repeticaoAcoes.style.display = 'flex';
 }
 
+function preencherTipos(sel) {
+  [['', 'sem tipo'], ...TIPOS_AOF.map(x => [x, x])].forEach(([v, rotulo]) => sel.add(new Option(rotulo, v)));
+  return sel;
+}
+
 const TIPOS_AOF = ['é-um', 'é-parte-de', 'é-composto-por', 'é-uma-variação-de', 'é-um-atributo-de', 'é-um-componente-de', 'é-um-elemento-de', 'é-caracterizado-por'];
 
 function showAIIdle() {   

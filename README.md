@@ -159,6 +159,8 @@ Nada nas métricas decide "quando parar" além da **Densidade** (critério de pa
 | Autonomia da IA | Das relações aceitas, quantas ficaram exatamente como a IA sugeriu |
 | Delta | Desequilíbrio entre polos "positivo"/"negativo" de um domínio marcado manualmente (métrica condicional, só no WebFront) |
 
+No WebFront, a conversa com a IA é em texto livre: "sugestão da IA" é a linha final `MEIO SUGERIDO:` e "indicou relação" é o SIM/NÃO da primeira linha. Pares sem sugestão (ou sem convenção, `indicouRelacaoManual`) não entram em Autonomia/Intervenção humana; o export traz `paresAceitosComSugestao` para o denominador correto.
+
 Detalhes formais de cada fórmula estão em `docs/Sphere-M_Especificacao_Matematica_Metricas_1.pdf`, implementados em `Python code/metricas.py`.
 
 ### Estrutura do projeto

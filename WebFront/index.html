@@ -401,10 +401,12 @@
   </div>
   <script type="module">
     import * as Conversa from './ia/conversa.js';
+    import { criarDecisoes } from './estado/decisoes.js';
     window.Conversa = Conversa;
+    window.Reg = criarDecisoes(window.grafoAdapter);
   </script>
   <script src="config.js"></script>
-  <script src="script.js?v=6"></script>
+  <script src="script.js?v=8"></script>
 </body>
 
 </html>

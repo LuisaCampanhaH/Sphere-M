@@ -133,30 +133,7 @@ let seenPairs = new Set();
 let pairIdx = 0; 
 let round = 1; 
 let finished = false; 
-let pairsAccepted = 0;          
-let pairsAccepted_modificados = 0;
-let paresIaSim = 0;
-let paresIaSimAceitos = 0;
-let historicoPorRodada = [];
-let rodadaEInicio = 0;
-let paresAvaliadosRodada = 0;
-let paresAceitosRodada = 0;
 let _aiLastHasRelation = null;   // true | false | null (IA não seguiu a convenção e o usuário não marcou)
-let _aiJaContabilizado = false;
-
-function _iniciarRodadaStats() {
-  rodadaEInicio = E.size;
-  paresAvaliadosRodada = 0;
-  paresAceitosRodada = 0;
-}
-function _fecharRodadaStats() {
-  historicoPorRodada.push({
-    rodada: round,
-    E_inicio: rodadaEInicio,
-    pares_avaliados: paresAvaliadosRodada,
-    pares_aceitos: paresAceitosRodada,
-  });
-}
 
 const GROUP_COLORS = {
   teto: { fill: '#f3cebf', stroke: '#d13f05', text: '#7b280a' },
@@ -490,35 +467,29 @@ function edgeExists(idA, idB) {
     (e.from === idA && e.to === idB) || (e.from === idB && e.to === idA)); 
 }
 
-function propagateMarks() {   
-  const cQueue = nodes.filter(nd => nd.linkedToCeiling).map(nd => nd.id);   
-  const cVisited = new Set(cQueue);   
-  while (cQueue.length) {     
-    const cur = cQueue.shift();     
-    const neighbors = edges.filter(e => e.from === cur).map(e => e.to);     
-    for (const nb of neighbors) {       
-      if (!cVisited.has(nb)) {         
-        cVisited.add(nb);         
-        cQueue.push(nb);         
-        const nd = getNodeById(nb);
-        if (nd) nd.linkedToCeiling = true;       
-      }     
-    }   
-  }
-  const fQueue = nodes.filter(nd => nd.linkedToFloor).map(nd => nd.id);   
-  const fVisited = new Set(fQueue);   
-  while (fQueue.length) {     
-    const cur = fQueue.shift();     
-    const neighbors = edges.filter(e => e.to === cur).map(e => e.from);     
-    for (const nb of neighbors) {       
-      if (!fVisited.has(nb)) {         
-        fVisited.add(nb);         
-        fQueue.push(nb);         
-        const nd = getNodeById(nb);
-        if (nd) nd.linkedToFloor = true;       
-      }     
-    } 
-  }
+// Zera e recalcula as marcas a partir de teto/piso: depois de remover ou editar uma
+// aresta, marcas que deixaram de valer somem.
+function recalcularMarcas() {
+  const saindo = new Map(), entrando = new Map();
+  const add = (m, k, v) => (m.get(k) ?? m.set(k, []).get(k)).push(v);
+  edges.forEach(e => { add(saindo, e.from, e.to); add(entrando, e.to, e.from); });
+  const porId = new Map(nodes.map(n => [n.id, n]));
+  const alcancar = (grupo, adj, chave) => {
+    const fila = nodes.filter(n => n.group === grupo).map(n => n.id);
+    const vistos = new Set(fila);
+    nodes.forEach(n => { n[chave] = vistos.has(n.id); });
+    for (let i = 0; i < fila.length; i++) {
+      for (const v of adj.get(fila[i]) || []) {
+        if (vistos.has(v)) continue;
+        vistos.add(v);
+        fila.push(v);
+        const n = porId.get(v);
+        if (n) n[chave] = true;
+      }
+    }
+  };
+  alcancar('teto', saindo, 'linkedToCeiling');
+  alcancar('piso', entrando, 'linkedToFloor');
 }
 
 function combineCaminho(atual, novo) {   
@@ -568,7 +539,7 @@ function propagatePathTag() {
 function executePoda() {   
   let changed = true;   
   while (changed) {     
-    propagateMarks();     
+    recalcularMarcas();     
     const toRemove = nodes       
       .filter(nd =>         
         nd.group !== 'teto' &&         
@@ -1027,6 +998,7 @@ document.getElementById('start-btn').addEventListener('click', () => {
   }
   nodes = []; edges = []; selected = null; nextId = 0;
   E = new Set(); G = new Set(); tempG = new Set();
+  Reg.reiniciar();
   seenPairs = new Set(); pairIdx = 0; round = 1; finished = false;
   if (animFrame) { cancelAnimationFrame(animFrame); animFrame = null; }
   atualizarBotaoEscondidos();
@@ -1054,7 +1026,7 @@ document.getElementById('start-btn').addEventListener('click', () => {
   });   
   GE = buildGE();   
   pairIdx = 0;   
-  _iniciarRodadaStats();
+  Reg.iniciarRodada(round, E.size);
   el.phase1Panel.style.display = 'none';   
   el.phase2Panel.style.display = 'block';   
   updatePairUI();   
@@ -1269,11 +1241,6 @@ async function enviarPar() {
   showAIResult(texto);
 }
 
-function registrarRelacao(v) {
-  _aiLastHasRelation = v;
-  if (v === true && !_aiJaContabilizado) { _aiJaContabilizado = true; paresIaSim++; }
-}
-
 function escolherMeio(texto) {
   el.inputMeio.value = texto;
   avisarRepeticao();
@@ -1312,7 +1279,7 @@ function showAIResult(texto) {
   _aiRelacaoManual = _conv.indicouRelacao === null;
   el.relacaoManualBox.style.display = _aiRelacaoManual ? 'flex' : 'none';
   el.relacaoManual.value = '';
-  registrarRelacao(_conv.indicouRelacao);
+  _aiLastHasRelation = _conv.indicouRelacao;
   renderClickableJustificativa(texto);
   const badge = document.getElementById('ai-relation-badge');
   badge.textContent = _conv.indicouRelacao === null ? '' : _conv.indicouRelacao ? 'Relação encontrada' : 'Sem relação';
@@ -1341,7 +1308,7 @@ async function updatePairUI() {
   if (finished) return;   
   nodes.forEach(n => { n.highlight = false; n.pulse = 0; });   
   if (pairIdx >= GE.length) {     
-    propagateMarks();     
+    recalcularMarcas();     
     renderAuditPanel();     
     G = new Set(tempG);     
     tempG = new Set();     
@@ -1409,7 +1376,6 @@ async function updatePairUI() {
   if (na) na.highlight = true;   
   if (nb) nb.highlight = true;   
   startSim(200);   
-  _aiJaContabilizado = false;
   _aiLastHasRelation = null;
   _aiLastMeio = null;
   _aiRelacaoManual = false;
@@ -1433,45 +1399,43 @@ function orientarPar(nA, nB) {
   return inverte ? [nB, nA] : [nA, nB];
 }
 
+function dadosIA() {
+  if (!_trocasPar.length) return null;
+  const ult = _trocasPar[_trocasPar.length - 1];
+  return {
+    promptEnviado: ult.promptEnviado, resposta: ult.resposta, trocas: [..._trocasPar],
+    indicouRelacao: _aiLastHasRelation, indicouRelacaoManual: _aiRelacaoManual, meioSugerido: _aiLastMeio,
+  };
+}
+
+function registrarDecisao(status, meios = []) {
+  const par = nosDoPar();
+  if (!par) return;
+  const ia = dadosIA();
+  Reg.registrar({
+    rodada: round, par: [...GE[pairIdx]], status, gi: par[0].id, ei: par[1].id, meios, ia,
+    modificado: !!ia?.meioSugerido && meios.map(m => m.label).join(', ').toLowerCase() !== ia.meioSugerido.toLowerCase(),
+  });
+}
+
 function confirmPair() {
   if (finished) return;
-  const meios = parseList(el.inputMeio.value);
-  const par = nosDoPar();
-  if (!meios.length || !par) { advancePair(); return; }
-  const [gi, ei] = par;
-  const humanoModificou = _aiLastMeio === null || el.inputMeio.value.trim() !== _aiLastMeio;
+  const labels = parseList(el.inputMeio.value);
+  if (!labels.length || !nosDoPar()) { pularPar(); return; }
   const tipoOrigem = el.tipoAofEscolha.value || null;
   const tipoDestino = el.tipoAofDestino.value || null;
+  registrarDecisao('aceito', labels.map(label => ({ label, tipoOrigem, tipoDestino, natureza: naturezaEscolhida })));
+  advancePair();
+}
 
-  if (edgeExists(gi.id, ei.id)) removeEdge(gi.id, ei.id);
-  if (edgeExists(ei.id, gi.id)) removeEdge(ei.id, gi.id);
-
-  meios.forEach((label, idx) => {
-    let nm = findNode(label);
-    if (!nm) {
-      const t = (idx + 1) / (meios.length + 1);
-      const mx = gi.x * t + ei.x * (1 - t) + (Math.random() - 0.5) * 30;
-      const my = gi.y * t + ei.y * (1 - t) + (Math.random() - 0.5) * 30;
-      nm = createNode(label, 'meio', mx, my);
-      tempG.add(label);
-      E.add(label);
-    }
-    // Natureza escolhida no cartão: só preenche, nunca sobrescreve a de um nó existente.
-    if (naturezaEscolhida && !nm.tagNatureza) nm.tagNatureza = naturezaEscolhida;
-    getOrCreateEdge(gi.id, nm.id, tipoOrigem);
-    getOrCreateEdge(nm.id, ei.id, tipoDestino);
-  });
-
-  pairsAccepted++;
-  if (humanoModificou) pairsAccepted_modificados++;
-  paresAceitosRodada++;
-  if (_aiLastHasRelation) paresIaSimAceitos++;
+function pularPar() {
+  if (finished) return;
+  registrarDecisao('pulado');
   advancePair();
 }
 
 function advancePair() {   
   if (finished) return;  
-  if (pairIdx < GE.length) paresAvaliadosRodada++;    
   if (_trocasPar.length) turnosPares.push(_trocasPar[_trocasPar.length - 1]);
   pairIdx++;   
   updatePairUI();   
@@ -1480,11 +1444,10 @@ function advancePair() {
 
 function _avancarRodada({ rebuildGE = false } = {}) {
   if (finished) return;
-  _fecharRodadaStats();
   round++;
   if (rebuildGE) GE = buildGEforContinue();
   pairIdx = 0;
-  _iniciarRodadaStats();
+  Reg.iniciarRodada(round, E.size);
   el.doneMsg.style.display = 'none';
   el.completeMsg.style.display = 'none';
   el.pairPrompt.style.opacity = '1';
@@ -1507,7 +1470,6 @@ function continueLoop() {
 function finishLoop() {
   if (el.meioDetalhes) el.meioDetalhes.style.display = 'none';
   if (el.repeticaoAcoes) el.repeticaoAcoes.style.display = 'none';   
-   _fecharRodadaStats();
   executePoda();      
   finished = true;   
   nodes.forEach(n => { n.highlight = false; n.pulse = 0; });   
@@ -1545,7 +1507,7 @@ function finishLoop() {
 })(); 
 
 el.confirmBtn.addEventListener('click', confirmPair); 
-el.skipBtn.addEventListener('click', advancePair); 
+el.skipBtn.addEventListener('click', pularPar); 
 el.stopBtn.addEventListener('click', finishLoop); 
 document.getElementById('finish-btn').addEventListener('click', finishLoop); 
 document.getElementById('next-round-btn').addEventListener('click', startNextRound); 
@@ -1559,12 +1521,13 @@ el.enviarBtn.addEventListener('click', enviarPar);
   sel.addEventListener('change', avisarTipoForcado);
   sel.addEventListener('keydown', e => {
     if (e.key === 'Enter')  { e.preventDefault(); confirmPair(); }
-    if (e.key === 'Escape') { e.preventDefault(); advancePair(); }
+    if (e.key === 'Escape') { e.preventDefault(); pularPar(); }
   });
 });
 el.inputMeio.addEventListener('input', () => { avisarRepeticao(); avisarTipoForcado(); });
-el.relacaoManual.addEventListener('change', () =>
-  registrarRelacao({ sim: true, nao: false }[el.relacaoManual.value] ?? null));
+el.relacaoManual.addEventListener('change', () => {
+  _aiLastHasRelation = { sim: true, nao: false }[el.relacaoManual.value] ?? null;
+});
 el.cfgK.addEventListener('change', () => { kContexto = Math.max(0, parseInt(el.cfgK.value, 10) || 0); el.cfgK.value = kContexto; });
 el.cfgAuto.addEventListener('change', () => { autoEnvio = el.cfgAuto.checked; });
 el.naturezaEscolha?.querySelectorAll('button[data-natureza]').forEach(btn => {
@@ -1603,7 +1566,7 @@ el.inputContexto?.addEventListener('input', atualizarContadorContexto);
 
 el.inputMeio.addEventListener('keydown', e => {   
   if (e.key === 'Enter') confirmPair();   
-  if (e.key === 'Escape') advancePair(); 
+  if (e.key === 'Escape') pularPar(); 
 });
 
 function resetAll() {   
@@ -1612,18 +1575,10 @@ function resetAll() {
   E = new Set(); G = new Set(); tempG = new Set();   
   GE = []; seenPairs = new Set(); pairIdx = 0; round = 1; finished = false;   
   ctrlSelectedNodes = [];  
-  pairsAccepted = 0;               
-  pairsAccepted_modificados = 0;  
-  paresIaSim = 0;
-  paresIaSimAceitos = 0;
-  historicoPorRodada = [];
-  rodadaEInicio = 0;
-  paresAvaliadosRodada = 0;
-  paresAceitosRodada = 0;
   _aiLastHasRelation = null;
-  _aiJaContabilizado = false;
   _trocasPar = [];
   turnosPares.length = 0;
+  Reg.reiniciar();
   if (animFrame) { cancelAnimationFrame(animFrame); animFrame = null; }   
   el.phase1Panel.style.display = 'block';   
   el.phase2Panel.style.display = 'none';   
@@ -1736,13 +1691,15 @@ document.getElementById('path-include-connectors-btn')?.addEventListener('click'
 function buildSessionExport() {
   return {     
     sphereM: {       
-      version: 1,       
+      version: 1,
+      schemaVersion: 2,
       exportedAt: new Date().toISOString(),
       templateVersao: Conversa.TEMPLATE_VERSAO,
       K: kContexto,
       modelo: Conversa.MODELO,
       temperatura: Conversa.TEMPERATURA,
-      contexto: contextoDominio,       
+      contexto: contextoDominio,
+      conversaInicial: contextoDominio ? [{ role: 'user', content: contextoDominio }] : [],
       round,       
       finished,       
       domain: {         
@@ -1760,18 +1717,9 @@ function buildSessionExport() {
       })),       
       edges: edges.map(e => ({ from: e.from, to: e.to, tipoAof: e.tipo || null })),  
       paresAvaliados: [...seenPairs],
-      paresIaSim,
-      paresIaSimAceitos,
-      paresAceitos: pairsAccepted,
-      paresAceitosModificados: pairsAccepted_modificados,
-      historicoPorRodada: finished
-      ? historicoPorRodada
-      : [...historicoPorRodada, {
-      rodada: round,
-      E_inicio: rodadaEInicio,
-      pares_avaliados: paresAvaliadosRodada,
-      pares_aceitos: paresAceitosRodada,
-    }],   
+      ...Reg.contadores(),
+      legado: Reg.legado(),
+      decisoes: Reg.serializar(),   
     },   
   }; 
 }
@@ -1859,14 +1807,10 @@ function resetImportState() {
   nodes = []; edges = []; selected = null; dragging = null; nextId = 0;
   ctrlSelectedNodes = [];
   E = new Set(); G = new Set(); tempG = new Set(); GE = []; seenPairs = new Set();
+  Reg.reiniciar();
   // Zera os contadores de IA/HITL usados pelas métricas — sem isso, uma
   // sessão importada herdaria valores de qualquer sessão anterior aberta
   // nesta aba, em vez de refletir só o que está no arquivo importado.
-  pairsAccepted = 0;
-  pairsAccepted_modificados = 0;
-  paresIaSim = 0;
-  paresIaSimAceitos = 0;
-  historicoPorRodada = [];
   if (animFrame) { cancelAnimationFrame(animFrame); animFrame = null; }
   sessionId++;
   atualizarBotaoEscondidos();
@@ -1915,7 +1859,7 @@ function importSessionFromObject(raw) {
     nd.y = targetY + (Math.random() - 0.5) * 40;     
     nd.vx = 0; nd.vy = 0;   
   });   
-  propagateMarks();   
+  recalcularMarcas();   
   
   // Marca como "já perguntados" os pares que já chegaram a uma conexão via nó
   // do meio (teto -> meio -> piso), pra não repetir esses pares se a rodada continuar.
@@ -1937,11 +1881,18 @@ function importSessionFromObject(raw) {
   if (Array.isArray(data.paresAvaliados)) {
     data.paresAvaliados.forEach(p => seenPairs.add(p));
   }
-  pairsAccepted = Number(data.paresAceitos) || 0;
-  pairsAccepted_modificados = Number(data.paresAceitosModificados) || 0;
-  paresIaSim = Number(data.paresIaSim) || 0;
-  paresIaSimAceitos = Number(data.paresIaSimAceitos) || 0;
-  historicoPorRodada = Array.isArray(data.historicoPorRodada) ? data.historicoPorRodada : [];
+  // Com decisões, o histórico é editável; sem elas (arquivo antigo) os contadores viram "legado".
+  Reg.carregar(Array.isArray(data.decisoes)
+    ? { lista: data.decisoes, legadoDe: data.legado || null, novoId: id => idMap.get(id)?.id ?? id }
+    : {
+      legadoDe: {
+        paresAceitos: Number(data.paresAceitos) || 0,
+        paresAceitosModificados: Number(data.paresAceitosModificados) || 0,
+        paresIaSim: Number(data.paresIaSim) || 0,
+        paresIaSimAceitos: Number(data.paresIaSimAceitos) || 0,
+        historicoPorRodada: Array.isArray(data.historicoPorRodada) ? data.historicoPorRodada : [],
+      },
+    });
 
   round = Number(data.round) > 0 ? Number(data.round) : 1;   
   finished = !!data.finished;   
@@ -1970,7 +1921,7 @@ function importSessionFromObject(raw) {
     el.finishedMsg.style.display = 'none';
     GE = buildGE();
     pairIdx = 0;
-    _iniciarRodadaStats();
+    Reg.iniciarRodada(round, E.size);
     updatePairUI();
   }
   
@@ -2647,6 +2598,7 @@ document.addEventListener('keydown', e => {
     edges = edges.filter(ed => ed.from !== selected.id && ed.to !== selected.id);     
     nodes = nodes.filter(n => n.id !== selected.id);     
     selected = null;     
+    recalcularMarcas();
     startSim(); 
     renderAuditPanel(); 
     draw(); 
@@ -2680,3 +2632,27 @@ document.addEventListener('keydown', e => {
   });
   barra.addEventListener('dblclick', () => { aplicar(PADRAO); localStorage.removeItem('sphere-sidebar-w'); });
 })();
+
+// ── Adaptador do grafo para estado/decisoes.js (carregado como módulo em index.html) ──
+window.grafoAdapter = {
+  get nodes() { return nodes; }, set nodes(v) { nodes = v; },
+  get edges() { return edges; }, set edges(v) { edges = v; },
+  findNode, removeEdge, getOrCreateEdge,
+  tipoForcado: tipoRelacaoPorNatureza,
+  recalcular: recalcularMarcas,
+  criarMeio(label, gi, ei, i, total) {
+    const t = (i + 1) / (total + 1);
+    const nm = createNode(label, 'meio',
+      gi.x * t + ei.x * (1 - t) + (Math.random() - 0.5) * 30,
+      gi.y * t + ei.y * (1 - t) + (Math.random() - 0.5) * 30);
+    tempG.add(label);
+    E.add(label);
+    return nm;
+  },
+  removerNos(ids) {
+    nodes.filter(n => ids.has(n.id)).forEach(n => { E.delete(n.label); G.delete(n.label); tempG.delete(n.label); });
+    nodes = nodes.filter(n => !ids.has(n.id));
+    if (selected && ids.has(selected.id)) selected = null;
+    ctrlSelectedNodes = ctrlSelectedNodes.filter(n => !ids.has(n.id));
+  },
+};

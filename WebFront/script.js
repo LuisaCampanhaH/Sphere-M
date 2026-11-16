@@ -29,7 +29,12 @@ const el = {
   importJsonInput: document.getElementById('import-json-input'),
   metricsBtn: document.getElementById('metrics-btn'),
   metricsPanel: document.getElementById('metrics-panel'),
-  inputContexto: document.getElementById('input-contexto'),
+  promptInicial: document.getElementById('prompt-inicial'),
+  enviarInicialBtn: document.getElementById('enviar-inicial-btn'),
+  conversaLista: document.getElementById('conversa-lista'),
+  conversaErro: document.getElementById('conversa-erro'),
+  selecaoTexto: document.getElementById('selecao-texto'),
+  selecaoAcoes: document.getElementById('selecao-acoes'),
   naturezaEscolha: document.getElementById('natureza-escolha'),
   tipoAofEscolha: document.getElementById('input-tipo-aof'),
   repeticaoAcoes: document.getElementById('repeticao-acoes'),
@@ -1015,7 +1020,6 @@ document.getElementById('start-btn').addEventListener('click', () => {
   const tetos = parseList(el.inputTeto.value);   
   const pisos = parseList(el.inputPiso.value);   
   const rels = parseList(el.inputRel.value);
-  contextoDominio = (el.inputContexto?.value || '').trim();   
   if (!tetos.length || !pisos.length) {     
     ['input-teto', 'input-piso'].forEach(id => {       
       const el = document.getElementById(id);       
@@ -1090,9 +1094,8 @@ let _trocasPar = [];            // trocas (prompt/resposta) do par atual
 let kContexto = 0;              // últimos K pares enviados como contexto
 let autoEnvio = false;
 
-// Contexto do domínio escrito pela pesquisadora na fase 1. Substitui as
-// notas fixas que existiam aqui (ex.: "natal" ≠ feriado): vale para qualquer domínio.
-let contextoDominio = '';
+// Fase 1: todas as trocas com a IA; vão como contexto nos prompts dos pares.
+let conversaInicial = [];
 // Natureza escolhida para o meio do par atual: 'Classe' | 'Objeto' | null.
 let naturezaEscolhida = null;
 
@@ -1136,15 +1139,6 @@ function mostrarAcoesRepeticao(label) {
   b.dataset.label = label;
   el.repeticaoAcoes.style.display = 'flex';
 }
-function atualizarContadorContexto() {
-  const c = document.getElementById('contexto-contador');
-  if (c && el.inputContexto) c.textContent = `${el.inputContexto.value.length} / 6000`;
-}
-
-function preencherTipos(sel) {
-  [['', 'sem tipo'], ...TIPOS_AOF.map(x => [x, x])].forEach(([v, rotulo]) => sel.add(new Option(rotulo, v)));
-  return sel;
-}
 
 const TIPOS_AOF = ['é-um', 'é-parte-de', 'é-composto-por', 'é-uma-variação-de', 'é-um-atributo-de', 'é-um-componente-de', 'é-um-elemento-de', 'é-caracterizado-por'];
 
@@ -1165,12 +1159,10 @@ function showAIError() {
   el.aiHint.style.display = 'none'; 
 }
 
-let _aiWordList = []; 
-let _aiSelectedIdx = new Set(); 
 
 // Resposta da IA: markdown simples (tabela, título, lista, **negrito**, *itálico*, <br>)
 // desenhado em elementos; cada palavra continua clicável.
-function palavrasClicaveis(pai, texto) {
+function palavrasClicaveis(pai, texto, raiz) {
   texto.split(/(\s+)/).forEach(token => {
     if (!token) return;
     const m = /^\s+$/.test(token) ? null : token.match(/^([^\p{L}\p{N}]*)([\p{L}\p{N}][\p{L}\p{N}-]*)?([^\p{L}\p{N}]*)$/u);
@@ -1180,32 +1172,31 @@ function palavrasClicaveis(pai, texto) {
     const span = document.createElement('span');
     span.className = 'ai-word';
     span.textContent = word;
-    const idx = _aiWordList.length;
-    _aiWordList.push(word);
-    span.addEventListener('click', () => toggleAIWord(idx, span));
+    const idx = raiz._palavras.length;
+    raiz._palavras.push(word);
+    span.addEventListener('click', () => toggleAIWord(raiz, idx, span));
     pai.appendChild(span);
     if (pos) pai.appendChild(document.createTextNode(pos));
   });
 }
 
-function inlineMd(pai, texto) {
+function inlineMd(pai, texto, raiz) {
   texto.split(/(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|<br\s*\/?>)/i).forEach(parte => {
     if (!parte) return;
     if (/^<br/i.test(parte)) { pai.appendChild(document.createElement('br')); return; }
     const negrito = parte.match(/^\*\*(.+)\*\*$/), italico = parte.match(/^\*(.+)\*$/);
     const alvo = negrito ? pai.appendChild(document.createElement('strong'))
       : italico ? pai.appendChild(document.createElement('em')) : pai;
-    palavrasClicaveis(alvo, negrito ? negrito[1] : italico ? italico[1] : parte);
+    palavrasClicaveis(alvo, negrito ? negrito[1] : italico ? italico[1] : parte, raiz);
   });
 }
 
 const celulasMd = linha => linha.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
 
-function renderClickableJustificativa(text) {
-  const container = document.getElementById('ai-result-text');
+// Desenha `text` em `container`; clicar em palavras chama aoSelecionar(textoSelecionado, container).
+function renderClickableJustificativa(text, container = document.getElementById('ai-result-text'), aoSelecionar = escolherMeio) {
   container.replaceChildren();
-  _aiWordList = [];
-  _aiSelectedIdx = new Set();
+  Object.assign(container, { _palavras: [], _selecao: new Set(), _aoSelecionar: aoSelecionar });
   const linhas = text.split('\n');
   const novo = (tag, pai = container) => pai.appendChild(document.createElement(tag));
   for (let n = 0; n < linhas.length; n++) {
@@ -1220,37 +1211,122 @@ function renderClickableJustificativa(text) {
       bloco.forEach((b, k) => {
         if (k === sep) return;
         const tr = novo('tr', tabela);
-        celulasMd(b).forEach(c => inlineMd(novo(sep > 0 && k < sep ? 'th' : 'td', tr), c));
+        celulasMd(b).forEach(c => inlineMd(novo(sep > 0 && k < sep ? 'th' : 'td', tr), c, container));
       });
     } else if (/^(#{1,6})\s+/.test(l)) {
-      inlineMd(novo('h4'), l.replace(/^#{1,6}\s+/, ''));
+      inlineMd(novo('h4'), l.replace(/^#{1,6}\s+/, ''), container);
     } else if (/^([-*•]|\d+[.)])\s+/.test(l)) {
       const ordenada = /^\d/.test(l);
       const lista = novo(ordenada ? 'ol' : 'ul');
       while (n < linhas.length && /^([-*•]|\d+[.)])\s+/.test(linhas[n].trim())) {
-        inlineMd(novo('li', lista), linhas[n++].trim().replace(/^([-*•]|\d+[.)])\s+/, ''));
+        inlineMd(novo('li', lista), linhas[n++].trim().replace(/^([-*•]|\d+[.)])\s+/, ''), container);
       }
       n--;
     } else {
-      inlineMd(novo('p'), l);
+      inlineMd(novo('p'), l, container);
     }
   }
 }
 
-function toggleAIWord(idx, span) {   
-  if (_aiSelectedIdx.has(idx)) {     
-    _aiSelectedIdx.delete(idx);     
-    span.classList.remove('selected');   
-  } else {     
-    _aiSelectedIdx.add(idx);     
-    span.classList.add('selected');   
-  }
-  if (_aiSelectedIdx.size) {     
-    const ordenado = [..._aiSelectedIdx].sort((a, b) => a - b).map(i => _aiWordList[i]);     
-    const texto = ordenado.join(' ');
-    escolherMeio(texto);
-  }
+function toggleAIWord(raiz, idx, span) {
+  const sel = raiz._selecao;
+  sel.has(idx) ? sel.delete(idx) : sel.add(idx);
+  span.classList.toggle('selected', sel.has(idx));
+  raiz._aoSelecionar([...sel].sort((a, b) => a - b).map(i => raiz._palavras[i]).join(' '), raiz);
 }
+
+function limparSelecao(raiz) {
+  raiz._selecao.clear();
+  raiz.querySelectorAll('.ai-word.selected').forEach(sp => sp.classList.remove('selected'));
+}
+
+// ── Fase 1: conversa inicial com a IA e chips de teto / piso / relacionados ──
+let _selecaoFase1 = null;   // { texto, raiz } da última seleção numa resposta
+
+function renderConversa() {
+  el.conversaLista.replaceChildren();
+  conversaInicial.forEach(m => {
+    const div = document.createElement('div');
+    div.className = 'msg ' + m.role;
+    if (m.role === 'user') div.textContent = m.content;
+    else renderClickableJustificativa(m.content, div, selecionarFase1);
+    el.conversaLista.appendChild(div);
+  });
+  el.promptInicial.placeholder = conversaInicial.length
+    ? 'Continuar a conversa (ex.: agora me dê termos mais específicos)'
+    : 'Prompt inicial (ex.: quero o contexto do domínio X, com os conceitos principais)';
+  selecionarFase1('');
+}
+
+async function enviarConversa() {
+  const texto = el.promptInicial.value.trim();
+  if (!texto) return;
+  const sessao = sessionId;
+  el.enviarInicialBtn.disabled = true;
+  el.conversaErro.hidden = true;
+  const resposta = await Conversa.enviar([...conversaInicial, { role: 'user', content: texto }]);
+  if (sessionId !== sessao) return;
+  el.enviarInicialBtn.disabled = false;
+  if (resposta === null) { el.conversaErro.hidden = false; return; }
+  conversaInicial.push({ role: 'user', content: texto }, { role: 'assistant', content: resposta });
+  el.promptInicial.value = '';
+  renderConversa();
+}
+
+function selecionarFase1(texto, raiz) {
+  if (_selecaoFase1 && _selecaoFase1.raiz !== raiz) limparSelecao(_selecaoFase1.raiz);
+  _selecaoFase1 = texto ? { texto, raiz } : null;
+  el.selecaoTexto.textContent = texto || 'clique nas palavras da resposta';
+  el.selecaoAcoes.classList.toggle('vazia', !texto);
+}
+
+const GRUPOS = [['teto', 'inputTeto'], ['piso', 'inputPiso'], ['rel', 'inputRel']];
+
+function setTermos(input, lista) {
+  input.value = lista.join(', ');
+  renderChips();
+}
+
+function addTermo(input, termo) {
+  const lista = parseList(input.value);
+  if (!lista.some(t => normalizarTermo(t) === normalizarTermo(termo))) lista.push(termo);
+  setTermos(input, lista);
+}
+
+function renderChips() {
+  GRUPOS.forEach(([g, campo], gi) => {
+    const input = el[campo], box = document.getElementById('chips-' + g);
+    const [proxGrupo, proxCampo] = GRUPOS[(gi + 1) % GRUPOS.length];
+    box.replaceChildren();
+    parseList(input.value).forEach((termo, i) => {
+      const chip = document.createElement('span');
+      chip.className = 'chip ' + g;
+      chip.textContent = termo;
+      const acao = (rotulo, titulo, fn) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = rotulo; b.title = titulo;
+        b.addEventListener('click', fn);
+        chip.appendChild(b);
+      };
+      const semEste = () => parseList(input.value).filter((_, k) => k !== i);
+      acao('⇄', 'mover para ' + proxGrupo, () => { setTermos(input, semEste()); addTermo(el[proxCampo], termo); });
+      acao('×', 'remover', () => setTermos(input, semEste()));
+      box.appendChild(chip);
+    });
+  });
+}
+
+el.enviarInicialBtn.addEventListener('click', enviarConversa);
+el.promptInicial.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); enviarConversa(); }
+});
+el.selecaoAcoes.querySelectorAll('button[data-grupo]').forEach(b => b.addEventListener('click', () => {
+  if (!_selecaoFase1) return;
+  addTermo(el[GRUPOS.find(([g]) => g === b.dataset.grupo)[1]], _selecaoFase1.texto);
+  limparSelecao(_selecaoFase1.raiz);
+  selecionarFase1('');
+}));
+GRUPOS.forEach(([, campo]) => el[campo].addEventListener('input', renderChips));
 
 function nosDoPar() {
   const [a, b] = GE[pairIdx] || [];
@@ -1272,8 +1348,7 @@ async function enviarPar() {
   showAILoading();
   el.enviarBtn.disabled = true;
   const texto = await Conversa.enviar(Conversa.montarMensagens({
-    conversaInicial: contextoDominio ? [{ role: 'user', content: contextoDominio }] : [],
-    turnosAnteriores: turnosAnteriores(), promptAtual: prompt, K: kContexto,
+    conversaInicial, turnosAnteriores: turnosAnteriores(), promptAtual: prompt, K: kContexto,
   }));
   if (finished || sessionId !== sessao || par !== _aiCurrentPair) return;
   el.enviarBtn.disabled = false;
@@ -1745,7 +1820,6 @@ document.getElementById('digitar-outro-btn')?.addEventListener('click', () => {
   escolherMeio('');
   el.inputMeio.focus();
 });
-el.inputContexto?.addEventListener('input', atualizarContadorContexto);
 
 // ── Ajuda do canvas: botão "?" abre/fecha o cartão de atalhos ──
 (function () {
@@ -1788,9 +1862,9 @@ function resetAll() {
   el.inputTeto.value = '';   
   el.inputPiso.value = '';   
   el.inputRel.value = '';
-  if (el.inputContexto) el.inputContexto.value = '';
-  contextoDominio = '';
-  atualizarContadorContexto();
+  conversaInicial = [];
+  renderConversa();
+  renderChips();
   renderAuditPanel();
   renderHistorico();
   atualizarBotaoEscondidos();
@@ -1898,8 +1972,7 @@ function buildSessionExport() {
       K: kContexto,
       modelo: Conversa.MODELO,
       temperatura: Conversa.TEMPERATURA,
-      contexto: contextoDominio,
-      conversaInicial: contextoDominio ? [{ role: 'user', content: contextoDominio }] : [],
+      conversaInicial,
       round,       
       finished,       
       domain: {         
@@ -2024,9 +2097,10 @@ function importSessionFromObject(raw) {
   }
   
   resetImportState();
-  contextoDominio = typeof data.contexto === 'string' ? data.contexto : '';
-  if (el.inputContexto) el.inputContexto.value = contextoDominio;
-  atualizarContadorContexto();   
+  // Sessões antigas tinham um campo "contexto": vira a primeira mensagem da conversa.
+  conversaInicial = Array.isArray(data.conversaInicial) ? data.conversaInicial
+    : (typeof data.contexto === 'string' && data.contexto) ? [{ role: 'user', content: data.contexto }] : [];
+  renderConversa();
   
   const idMap = new Map();   
   data.nodes.forEach(n => {     
@@ -2101,6 +2175,7 @@ function importSessionFromObject(raw) {
   el.inputTeto.value = (domain.ceiling || nodes.filter(n => n.group === 'teto').map(n => n.label)).join(', ');   
   el.inputPiso.value = (domain.floor || nodes.filter(n => n.group === 'piso').map(n => n.label)).join(', ');   
   el.inputRel.value = (domain.relevant || nodes.filter(n => n.group === 'relacionado').map(n => n.label)).join(', ');   
+  renderChips();
   
   el.phase1Panel.style.display = 'none';   
   el.phase2Panel.style.display = 'block';   

@@ -51,7 +51,7 @@ A cada iteração, o método pega pares de conceitos e pergunta (com ajuda da IA
 O projeto tem **dois motores** que implementam o mesmo método, para dois contextos de uso diferentes:
 
 - **CLI (`Main.py`):** fluxo 100% manual pelo terminal — o humano decide toda relação e todo tipo de aresta, sem IA envolvida. Bom para sessões rápidas, scripts, ou quando não há chave de API disponível.
-- **WebFront:** interface visual em canvas para capturar o grafo interativamente — arrastar nós, editar arestas com clique, e um modo opcional de sugestão de relações via IA (Mistral), sempre com confirmação humana antes de qualquer relação virar aresta permanente.
+- **WebFront:** interface visual em canvas para capturar o grafo interativamente — arrastar nós, editar arestas com clique, e um modo opcional de conversa com a IA (Groq), sempre com confirmação humana antes de qualquer relação virar aresta permanente.
 
 Os dois motores se conectam por meio de **arquivos JSON**, não por uma API em tempo real:
 
@@ -85,7 +85,7 @@ O programa pede os conjuntos **CEILING**, **FLOOR** e **RELEVANT ELEMENTS** (sep
 
 ```bash
 cd WebFront
-cp config.example.js config.js   # depois preencha sua própria chave da Mistral no config.js (opcional)
+cp config.example.js config.js   # depois preencha sua própria chave da Groq no config.js (opcional)
 python -m http.server 8000
 ```
 
@@ -104,7 +104,7 @@ Isso roda um teste funcional (sem interação humana) que simula duas rodadas de
 
 ### 🔒 Segurança
 
-O modo assistido por IA do WebFront requer uma chave de API da Mistral, fornecida por **cada usuário individualmente** em `WebFront/config.js` (nunca commitado — arquivo listado no `.gitignore`). Use `config.example.js` como modelo e gere sua própria chave em [console.mistral.ai](https://console.mistral.ai).
+O modo assistido por IA do WebFront requer uma chave de API da Groq, fornecida por **cada usuário individualmente** em `WebFront/config.js` (nunca commitado — arquivo listado no `.gitignore`). Use `config.example.js` como modelo e gere sua própria chave em [console.groq.com](https://console.groq.com).
 
 ## 📚 Aprofundando: o método por trás
 

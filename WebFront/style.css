@@ -1647,3 +1647,27 @@ body.redimensionando { user-select: none; cursor: col-resize; }
 }
 #ai-result-text th { background: color-mix(in srgb, var(--accent) 12%, transparent); font-weight: 600; }
 #ai-result-text tr:nth-child(even) td { background: color-mix(in srgb, var(--text) 3%, transparent); }
+
+/* ── Histórico de decisões ── */
+#historico { margin-top: 18px; }
+#historico-aviso { font-size: 11px; line-height: 1.4; color: var(--text-muted); margin-bottom: 8px; }
+#historico-lista { display: flex; flex-direction: column; gap: 8px; max-height: 340px; overflow-y: auto; }
+.hist-item { border: 1px solid var(--border2); border-radius: var(--radius-sm); padding: 8px 10px; background: var(--surface2); }
+.hist-topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.hist-texto { font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.hist-status { flex-shrink: 0; font: 500 10px 'Geist Mono', monospace; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.hist-status.aceito { color: var(--piso); }
+.hist-acoes { display: flex; gap: 6px; margin-top: 8px; }
+.hist-acoes button { flex: 1; height: 30px; font-size: 12px; }
+.hist-form { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.hist-form label { display: flex; flex-direction: column; gap: 3px; font: 500 10px 'Geist Mono', monospace; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
+.hist-form input, .hist-form select, .fp-campo {
+  font: 500 12px 'Geist Mono', monospace; padding: 5px 7px; border-radius: 6px;
+  border: 1px solid var(--border2); background: var(--surface); color: var(--text); outline: none;
+}
+.hist-aviso:empty, .fp-aviso:empty { display: none; }
+.hist-aviso, .fp-aviso { font-size: 11px; line-height: 1.4; color: #8a5a00; }
+.hist-aviso.erro, .fp-aviso.erro { color: #c1121f; }
+
+/* ── Painel flutuante da aresta ── */
+.fp-titulo { font: 600 10px 'Geist Mono', monospace; opacity: 0.75; }

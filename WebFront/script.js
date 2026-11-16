@@ -44,6 +44,8 @@ const el = {
   tipoOrigemLabel: document.getElementById('tipo-origem-label'),
   tipoDestinoLabel: document.getElementById('tipo-destino-label'),
   tipoForcadoAviso: document.getElementById('tipo-forcado-aviso'),
+  historicoLista: document.getElementById('historico-lista'),
+  historicoAviso: document.getElementById('historico-aviso'),
   cfgK: document.getElementById('cfg-k'),
   cfgAuto: document.getElementById('cfg-auto'),
 };
@@ -467,29 +469,57 @@ function edgeExists(idA, idB) {
     (e.from === idA && e.to === idB) || (e.from === idB && e.to === idA)); 
 }
 
-// Zera e recalcula as marcas a partir de teto/piso: depois de remover ou editar uma
-// aresta, marcas que deixaram de valer somem.
-function recalcularMarcas() {
+// Marcas de teto/piso a partir das arestas dadas (puro: não mexe nos nós).
+function calcularMarcas(arestas = edges) {
   const saindo = new Map(), entrando = new Map();
   const add = (m, k, v) => (m.get(k) ?? m.set(k, []).get(k)).push(v);
-  edges.forEach(e => { add(saindo, e.from, e.to); add(entrando, e.to, e.from); });
-  const porId = new Map(nodes.map(n => [n.id, n]));
-  const alcancar = (grupo, adj, chave) => {
+  arestas.forEach(e => { add(saindo, e.from, e.to); add(entrando, e.to, e.from); });
+  const alcancar = (grupo, adj) => {
     const fila = nodes.filter(n => n.group === grupo).map(n => n.id);
     const vistos = new Set(fila);
-    nodes.forEach(n => { n[chave] = vistos.has(n.id); });
     for (let i = 0; i < fila.length; i++) {
       for (const v of adj.get(fila[i]) || []) {
-        if (vistos.has(v)) continue;
-        vistos.add(v);
-        fila.push(v);
-        const n = porId.get(v);
-        if (n) n[chave] = true;
+        if (!vistos.has(v)) { vistos.add(v); fila.push(v); }
       }
     }
+    return vistos;
   };
-  alcancar('teto', saindo, 'linkedToCeiling');
-  alcancar('piso', entrando, 'linkedToFloor');
+  return { ceiling: alcancar('teto', saindo), floor: alcancar('piso', entrando) };
+}
+
+// Zera e recalcula as marcas: depois de remover ou editar uma aresta, marcas
+// que deixaram de valer somem.
+function recalcularMarcas() {
+  const { ceiling, floor } = calcularMarcas();
+  nodes.forEach(n => { n.linkedToCeiling = ceiling.has(n.id); n.linkedToFloor = floor.has(n.id); });
+}
+
+// Nós que tinham caminho a teto E piso e deixariam de ter com as arestas hipotéticas.
+function nosPerdidos(arestasDepois, ignorar = new Set()) {
+  const antes = calcularMarcas(), depois = calcularMarcas(arestasDepois);
+  const ok = (m, id) => m.ceiling.has(id) && m.floor.has(id);
+  return nodes.filter(n => !ignorar.has(n.id) && ok(antes, n.id) && !ok(depois, n.id));
+}
+
+// Valida trocar os extremos de uma aresta: erro bloqueia, aviso não.
+function validarLigacao(edge, de, para) {
+  if (de === para) return { erro: 'De e Para precisam ser nós diferentes.' };
+  if (edges.some(e => e !== edge && ((e.from === de && e.to === para) || (e.from === para && e.to === de)))) {
+    return { erro: 'Já existe uma ligação entre esses dois nós.' };
+  }
+  const perdidos = nosPerdidos(edges.map(e => e === edge ? { from: de, to: para } : e));
+  return perdidos.length ? { aviso: 'Ficam sem caminho a teto ou piso: ' + perdidos.map(n => n.label).join(', ') + '.' } : {};
+}
+
+// Arestas como ficariam se a decisão `id` passasse a ligar gi → meios → ei.
+function arestasHipoteticas(id, gi, ei, labels) {
+  const direta = e => (e.from === gi && e.to === ei) || (e.from === ei && e.to === gi);
+  const mantidas = edges.filter(e => !(e.por?.size === 1 && e.por.has(id)) && !direta(e));
+  const novas = labels.flatMap(l => {
+    const m = findNode(l)?.id ?? 'novo:' + l;
+    return [{ from: gi, to: m }, { from: m, to: ei }];
+  });
+  return [...mantidas, ...novas];
 }
 
 function combineCaminho(atual, novo) {   
@@ -1057,7 +1087,6 @@ let _aiLastMeio = null;
 let _conv = null;               // convenções lidas da última resposta (null = sem resposta exibida)
 let _aiRelacaoManual = false;
 let _trocasPar = [];            // trocas (prompt/resposta) do par atual
-const turnosPares = [];         // última troca de cada par já avaliado
 let kContexto = 0;              // últimos K pares enviados como contexto
 let autoEnvio = false;
 
@@ -1110,6 +1139,11 @@ function mostrarAcoesRepeticao(label) {
 function atualizarContadorContexto() {
   const c = document.getElementById('contexto-contador');
   if (c && el.inputContexto) c.textContent = `${el.inputContexto.value.length} / 6000`;
+}
+
+function preencherTipos(sel) {
+  [['', 'sem tipo'], ...TIPOS_AOF.map(x => [x, x])].forEach(([v, rotulo]) => sel.add(new Option(rotulo, v)));
+  return sel;
 }
 
 const TIPOS_AOF = ['é-um', 'é-parte-de', 'é-composto-por', 'é-uma-variação-de', 'é-um-atributo-de', 'é-um-componente-de', 'é-um-elemento-de', 'é-caracterizado-por'];
@@ -1224,6 +1258,13 @@ function nosDoPar() {
   return nA && nB ? orientarPar(nA, nB) : null;
 }
 
+// Trocas de pares já decididos (contexto opcional dos próximos prompts).
+function turnosAnteriores() {
+  const atual = GE[pairIdx] && Reg.doPar(round, ...GE[pairIdx]);
+  return Reg.todas().filter(d => d.ia && d !== atual)
+    .map(d => ({ promptEnviado: d.ia.promptEnviado, resposta: d.ia.resposta }));
+}
+
 async function enviarPar() {
   const prompt = el.promptPar.value.trim();
   if (!prompt || !_aiCurrentPair) return;
@@ -1232,7 +1273,7 @@ async function enviarPar() {
   el.enviarBtn.disabled = true;
   const texto = await Conversa.enviar(Conversa.montarMensagens({
     conversaInicial: contextoDominio ? [{ role: 'user', content: contextoDominio }] : [],
-    turnosAnteriores: turnosPares, promptAtual: prompt, K: kContexto,
+    turnosAnteriores: turnosAnteriores(), promptAtual: prompt, K: kContexto,
   }));
   if (finished || sessionId !== sessao || par !== _aiCurrentPair) return;
   el.enviarBtn.disabled = false;
@@ -1306,6 +1347,7 @@ function _setAIState(state) {
 
 async function updatePairUI() {   
   if (finished) return;   
+  renderHistorico();
   nodes.forEach(n => { n.highlight = false; n.pulse = 0; });   
   if (pairIdx >= GE.length) {     
     recalcularMarcas();     
@@ -1389,7 +1431,7 @@ async function updatePairUI() {
   el.enviarBtn.textContent = 'Enviar';
   el.enviarBtn.disabled = false;
   showAIIdle();
-  if (autoEnvio) enviarPar();
+  if (autoEnvio && !Reg.doPar(round, ...GE[pairIdx])) enviarPar();
 }
 
 // Teto/origem primeiro: a ordem do par pode ser invertida conforme as marcas.
@@ -1411,11 +1453,14 @@ function dadosIA() {
 function registrarDecisao(status, meios = []) {
   const par = nosDoPar();
   if (!par) return;
-  const ia = dadosIA();
-  Reg.registrar({
+  const existente = Reg.doPar(round, ...GE[pairIdx]);
+  const ia = dadosIA() ?? existente?.ia ?? null;
+  const dados = {
     rodada: round, par: [...GE[pairIdx]], status, gi: par[0].id, ei: par[1].id, meios, ia,
     modificado: !!ia?.meioSugerido && meios.map(m => m.label).join(', ').toLowerCase() !== ia.meioSugerido.toLowerCase(),
-  });
+  };
+  if (existente) Reg.editar(existente.id, dados);
+  else Reg.registrar(dados);
 }
 
 function confirmPair() {
@@ -1428,18 +1473,172 @@ function confirmPair() {
   advancePair();
 }
 
+// Pular um par já decidido (ao voltar a ele) só segue adiante; não desfaz a decisão.
 function pularPar() {
   if (finished) return;
-  registrarDecisao('pulado');
+  if (!Reg.doPar(round, ...GE[pairIdx])) registrarDecisao('pulado');
   advancePair();
 }
 
-function advancePair() {   
-  if (finished) return;  
-  if (_trocasPar.length) turnosPares.push(_trocasPar[_trocasPar.length - 1]);
-  pairIdx++;   
-  updatePairUI();   
-  startSim(300); 
+function advancePair() {
+  if (finished) return;
+  pairIdx++;
+  while (pairIdx < GE.length && Reg.doPar(round, ...GE[pairIdx])) pairIdx++;
+  updatePairUI();
+  startSim(300);
+}
+
+// Reabre o cartão do par com o prompt e a resposta salvos (não chama a API).
+function voltarPara(d) {
+  const idx = GE.findIndex(p => d.par.every(l => p.includes(l)));
+  if (finished || idx < 0) return;
+  pairIdx = idx;
+  updatePairUI();
+  if (d.ia) {
+    el.promptPar.value = d.ia.promptEnviado;
+    _trocasPar = [...d.ia.trocas];
+    showAIResult(d.ia.resposta);
+    _aiLastHasRelation = d.ia.indicouRelacao;
+    _aiRelacaoManual = d.ia.indicouRelacaoManual;
+    _aiLastMeio = d.ia.meioSugerido;
+    el.relacaoManualBox.style.display = _aiRelacaoManual ? 'flex' : 'none';
+    el.relacaoManual.value = { true: 'sim', false: 'nao' }[d.ia.indicouRelacao] ?? '';
+  }
+  const m = d.meios[0];
+  el.inputMeio.value = d.meios.map(x => x.label).join(', ');
+  if (m) {
+    naturezaEscolhida = m.natureza;
+    renderNaturezaEscolha();
+    el.tipoAofEscolha.value = m.tipoOrigem || '';
+    el.tipoAofDestino.value = m.tipoDestino || '';
+  }
+  avisarRepeticao();
+  avisarTipoForcado();
+}
+
+// ── Histórico (fase 2): decisões, mais recentes primeiro ──
+function renderHistorico() {
+  el.historicoLista.replaceChildren();
+  const legado = Reg.legado();
+  const antigos = legado ? legado.paresAceitos : 0;
+  el.historicoAviso.hidden = !finished && !antigos;
+  el.historicoAviso.textContent = [
+    finished && 'Sessão encerrada: a poda é irreversível, então o histórico é somente leitura.',
+    antigos && antigos + ' par(es) aceito(s) em sessão importada sem histórico: não editáveis.',
+  ].filter(Boolean).join(' ');
+  [...Reg.todas()].reverse().forEach(d => {
+    const linha = document.createElement('div');
+    linha.className = 'hist-item';
+    const topo = document.createElement('div');
+    topo.className = 'hist-topo';
+    const texto = document.createElement('span');
+    texto.className = 'hist-texto';
+    texto.textContent = d.par[0] + ' ↔ ' + d.par[1] + ' → ' + (d.meios.map(m => m.label).join(', ') || '—');
+    const chip = document.createElement('span');
+    chip.className = 'hist-status ' + d.status;
+    chip.textContent = d.status + ' · r' + d.rodada;
+    topo.append(texto, chip);
+    linha.appendChild(topo);
+    if (!finished) {
+      const acoes = document.createElement('div');
+      acoes.className = 'hist-acoes';
+      const botao = (rotulo, fn) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn-ghost';
+        b.textContent = rotulo;
+        b.addEventListener('click', fn);
+        acoes.appendChild(b);
+      };
+      botao('Editar', () => abrirEditorDecisao(d, linha));
+      if (GE.some(p => d.par.every(l => p.includes(l))) && d.rodada === round) botao('Voltar aqui', () => voltarPara(d));
+      linha.appendChild(acoes);
+    }
+    el.historicoLista.appendChild(linha);
+  });
+}
+
+function selectDeNos(idAtual) {
+  const sel = document.createElement('select');
+  nodes.forEach(n => sel.add(new Option(n.label, n.id)));
+  sel.value = idAtual;
+  return sel;
+}
+
+function abrirEditorDecisao(d, linha) {
+  if (linha.querySelector('.hist-form')) { renderHistorico(); return; }
+  const form = document.createElement('div');
+  form.className = 'hist-form';
+  const campo = (rotulo, ctrl) => {
+    const l = document.createElement('label');
+    l.append(rotulo, ctrl);
+    form.appendChild(l);
+    return ctrl;
+  };
+  const m0 = d.meios[0] || {};
+  const inMeios = campo('meio(s), separados por vírgula', Object.assign(document.createElement('input'), { type: 'text', value: d.meios.map(m => m.label).join(', ') }));
+  const selNat = campo('natureza do meio', document.createElement('select'));
+  ['', 'Classe', 'Objeto'].forEach(v => selNat.add(new Option(v || '—', v)));
+  selNat.value = m0.natureza || '';
+  const selDe = campo('De', selectDeNos(d.gi));
+  const selPara = campo('Para', selectDeNos(d.ei));
+  const selOrigem = campo('tipo De → meio', preencherTipos(document.createElement('select')));
+  const selDestino = campo('tipo meio → Para', preencherTipos(document.createElement('select')));
+  selOrigem.value = m0.tipoOrigem || '';
+  selDestino.value = m0.tipoDestino || '';
+  const aviso = document.createElement('div');
+  const ler = () => ({ gi: Number(selDe.value), ei: Number(selPara.value), labels: parseList(inMeios.value) });
+  const validar = () => {
+    const { gi, ei, labels } = ler();
+    const extremos = [getNodeById(gi)?.label, getNodeById(ei)?.label].map(normalizarTermo);
+    let r = {};
+    if (!labels.length) r = { erro: 'Informe ao menos um meio.' };
+    else if (gi === ei) r = { erro: 'De e Para precisam ser nós diferentes.' };
+    else if (labels.some(l => extremos.includes(normalizarTermo(l)))) r = { erro: 'O meio não pode ser igual a De ou Para.' };
+    else {
+      const dele = new Set(nodes.filter(x => x.por?.size === 1 && x.por.has(d.id)).map(x => x.id));
+      const perdidos = nosPerdidos(arestasHipoteticas(d.id, gi, ei, labels), dele);
+      if (perdidos.length) r = { aviso: 'Ficam sem caminho a teto ou piso: ' + perdidos.map(x => x.label).join(', ') + '.' };
+    }
+    aviso.textContent = r.erro || r.aviso || '';
+    aviso.className = 'hist-aviso' + (r.erro ? ' erro' : '');
+    return !r.erro;
+  };
+  form.addEventListener('input', validar);
+  form.addEventListener('change', validar);
+  form.appendChild(aviso);
+  const acoes = document.createElement('div');
+  acoes.className = 'hist-acoes';
+  const salvar = document.createElement('button');
+  salvar.type = 'button';
+  salvar.className = 'btn-primary';
+  salvar.textContent = 'Salvar';
+  salvar.addEventListener('click', () => {
+    if (!validar()) return;
+    const { gi, ei, labels } = ler();
+    Reg.editar(d.id, {
+      status: 'aceito', gi, ei,
+      meios: labels.map(label => ({ label, tipoOrigem: selOrigem.value || null, tipoDestino: selDestino.value || null, natureza: selNat.value || null })),
+      modificado: !!d.ia?.meioSugerido && labels.join(', ').toLowerCase() !== d.ia.meioSugerido.toLowerCase(),
+    });
+    renderAuditPanel();
+    renderHistorico();
+    startSim(300);
+  });
+  const cancelar = document.createElement('button');
+  cancelar.type = 'button';
+  cancelar.className = 'btn-ghost';
+  cancelar.textContent = 'Cancelar';
+  cancelar.addEventListener('click', renderHistorico);
+  acoes.append(salvar, cancelar);
+  form.appendChild(acoes);
+  linha.appendChild(form);
+  validar();
+}
+
+function encerrar() {
+  if (finished) return;
+  if (confirm('Encerrar apaga (poda) os nós sem caminho a teto e piso e não dá para desfazer. O histórico fica somente leitura. Continuar?')) finishLoop();
 }
 
 function _avancarRodada({ rebuildGE = false } = {}) {
@@ -1483,6 +1682,7 @@ function finishLoop() {
   el.completeMsg.style.display = 'none';   
   el.alreadyConnectedMsg.style.display = 'none';   
   el.finishedMsg.style.display = 'flex';   
+  renderHistorico();
   startSim(60); 
 }
 
@@ -1508,8 +1708,8 @@ function finishLoop() {
 
 el.confirmBtn.addEventListener('click', confirmPair); 
 el.skipBtn.addEventListener('click', pularPar); 
-el.stopBtn.addEventListener('click', finishLoop); 
-document.getElementById('finish-btn').addEventListener('click', finishLoop); 
+el.stopBtn.addEventListener('click', encerrar); 
+document.getElementById('finish-btn').addEventListener('click', encerrar); 
 document.getElementById('next-round-btn').addEventListener('click', startNextRound); 
 document.getElementById('continue-btn').addEventListener('click', continueLoop); 
 document.getElementById('ai-retry-btn').addEventListener('click', enviarPar);
@@ -1517,7 +1717,7 @@ el.enviarBtn.addEventListener('click', enviarPar);
 
 // ── Cartão do par: natureza e tipo AOF escolhidos na hora ──
 [el.tipoAofEscolha, el.tipoAofDestino].forEach(sel => {
-  [['', 'sem tipo'], ...TIPOS_AOF.map(x => [x, x])].forEach(([v, rotulo]) => sel.add(new Option(rotulo, v)));
+  preencherTipos(sel);
   sel.addEventListener('change', avisarTipoForcado);
   sel.addEventListener('keydown', e => {
     if (e.key === 'Enter')  { e.preventDefault(); confirmPair(); }
@@ -1577,7 +1777,6 @@ function resetAll() {
   ctrlSelectedNodes = [];  
   _aiLastHasRelation = null;
   _trocasPar = [];
-  turnosPares.length = 0;
   Reg.reiniciar();
   if (animFrame) { cancelAnimationFrame(animFrame); animFrame = null; }   
   el.phase1Panel.style.display = 'block';   
@@ -1593,6 +1792,7 @@ function resetAll() {
   contextoDominio = '';
   atualizarContadorContexto();
   renderAuditPanel();
+  renderHistorico();
   atualizarBotaoEscondidos();
   draw();
 }
@@ -1926,6 +2126,7 @@ function importSessionFromObject(raw) {
   }
   
   renderAuditPanel();   
+  renderHistorico();
   startSim(400);   
   return true; 
 }
@@ -2284,94 +2485,84 @@ function registrarFechamentoAoClicarFora(estaAtivo, obterElementos, onFechar) {
 
 function startEdgeEdit(edge, pos) {
   if (editingNode) commitNodeEdit();
-  if (editingEdge) commitEdgeEdit();
+  if (editingEdge) commitEdgeEdit(true);
   editingEdge = edge;
   const rect = canvas.getBoundingClientRect();
-  const scaleX = rect.width / W;
-  const scaleY = rect.height / H;
   const posTela = worldToScreen(pos.x, pos.y);
-  const a = getNodeById(edge.from), b = getNodeById(edge.to);
   edgeTagPanel = criarPainelFlutuante(
-    rect.left + posTela.x * scaleX - 90,
-    rect.top  + posTela.y * scaleY - 10,
-    190
+    rect.left + posTela.x * (rect.width / W) - 100,
+    rect.top + posTela.y * (rect.height / H) - 10,
+    230
   );
-  const titleEl = document.createElement('div');
-  titleEl.textContent = `${a?.label ?? '?'} -> ${b?.label ?? '?'}`;   
-  titleEl.style.cssText = 'font:600 10px "Geist Mono", ui-monospace, monospace; opacity:0.75; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';   
-  const selStyle = `     
-    font: 500 11px "Geist Mono", ui-monospace, monospace;     
-    padding: 4px 6px; border-radius: 6px;     
-    border: 1px solid var(--border2, #ccbac5);     
-    background: var(--surface2, #f3f1ec); color: var(--text, #1c1a17);     
-    cursor: pointer; outline: none;   
-  `;   
-  const selTipo = document.createElement('select');
-  selTipo.title = 'Tipo de relação (AOF)';
-  selTipo.style.cssText = selStyle;
-  TIPOS_AOF.forEach(tipo => {
-    const opt = document.createElement('option');
-    opt.value = tipo; opt.textContent = tipo;
-    if ((edge.tipo || '') === tipo) opt.selected = true;
-    selTipo.appendChild(opt);
+  edgeTagPanel.classList.add('fp');
+  const novo = (tag, classe) => edgeTagPanel.appendChild(Object.assign(document.createElement(tag), { className: classe }));
+  novo('div', 'fp-titulo').textContent = 'Editar ligação';
+  const selDe = novo('select', 'fp-campo');
+  const selPara = novo('select', 'fp-campo');
+  [[selDe, edge.from, 'De'], [selPara, edge.to, 'Para']].forEach(([sel, id, rotulo]) => {
+    nodes.forEach(n => sel.add(new Option(rotulo + ': ' + n.label, n.id)));
+    sel.value = id;
   });
-  const inputManual = document.createElement('input');   
-  inputManual.type = 'text';   
-  inputManual.placeholder = 'Ou digite outro FOA';   
-  inputManual.style.cssText = `     
-    font: 500 11px "Geist Mono", ui-monospace, monospace;     
-    padding: 4px 6px;      
-    border-radius: 6px;     
-    border: 1px solid var(--border2, #ccc7ba);     
-    background: var(--bg-1, #ffffff);      
-    color: var(--text-1, #1a1a1a);     
-    outline: none;     
-    width: 150px;   
-  `;   
-  const ehTipoPadrao = TIPOS_AOF.includes(edge.tipo);   
-  if (!ehTipoPadrao && edge.tipo) {     
-    inputManual.value = edge.tipo;     
-    selTipo.value = '';   
-  }
-  selTipo.addEventListener('change', () => {     
-    if (selTipo.value !== '') inputManual.value = '';   
-  });   
-  inputManual.addEventListener('input', () => {     
-    if (inputManual.value.trim() !== '') selTipo.value = '';   
-  });   
-  const btnRow = criarBotoesOkCancelar(() => commitEdgeEdit(), () => cancelEdgeEdit());
-  edgeTagPanel.appendChild(titleEl);
-  edgeTagPanel.appendChild(selTipo);
-  edgeTagPanel.appendChild(inputManual);
-  edgeTagPanel.appendChild(btnRow);
+  const selTipo = novo('select', 'fp-campo');
+  selTipo.title = 'Tipo de relação (AOF)';
+  TIPOS_AOF.forEach(tipo => selTipo.add(new Option(tipo, tipo)));
+  const inputManual = novo('input', 'fp-campo');
+  inputManual.type = 'text';
+  inputManual.placeholder = 'Ou digite outro FOA';
+  if (TIPOS_AOF.includes(edge.tipo)) selTipo.value = edge.tipo;
+  else { selTipo.value = ''; inputManual.value = edge.tipo || ''; }
+  selTipo.addEventListener('change', () => { if (selTipo.value !== '') inputManual.value = ''; });
+  inputManual.addEventListener('input', () => { if (inputManual.value.trim() !== '') selTipo.value = ''; });
+  const aviso = novo('div', 'fp-aviso');
+  const validar = () => {
+    const r = validarLigacao(edge, Number(selDe.value), Number(selPara.value));
+    aviso.textContent = r.erro || r.aviso || '';
+    aviso.classList.toggle('erro', !!r.erro);
+    return r;
+  };
+  selDe.addEventListener('change', validar);
+  selPara.addEventListener('change', validar);
+  edgeTagPanel.append(criarBotoesOkCancelar(() => commitEdgeEdit(), () => cancelEdgeEdit()));
   document.body.appendChild(edgeTagPanel);
-  edgeTagPanel._selTipo = selTipo;
-  edgeTagPanel._inputManual = inputManual;
-  selTipo.addEventListener('keydown', ev => {
+  Object.assign(edgeTagPanel, { _selTipo: selTipo, _inputManual: inputManual, _selDe: selDe, _selPara: selPara, _validar: validar });
+  edgeTagPanel.addEventListener('keydown', ev => {
     if (ev.key === 'Enter')  { ev.preventDefault(); commitEdgeEdit(); }
     if (ev.key === 'Escape') { ev.preventDefault(); cancelEdgeEdit(); }
   });
+  validar();
   selTipo.focus();
   edgeTagPanel._cleanup = registrarFechamentoAoClicarFora(
     () => !!editingEdge,
     () => [edgeTagPanel],
-    () => commitEdgeEdit()
+    () => commitEdgeEdit(true)
   );
 }
 
-function commitEdgeEdit() {   
-  if (!editingEdge) return;   
-  if (edgeTagPanel) {     
-    const manual = edgeTagPanel._inputManual?.value.trim();     
-    const select = edgeTagPanel._selTipo.value;     
-    editingEdge.tipo = manual || select || null;     
-    editingEdge.tipoManual = true;   
+// descartar: clique fora ou outra edição; se a ligação for inválida, descarta em vez de prender o painel.
+function commitEdgeEdit(descartar = false) {
+  if (!editingEdge) return;
+  const p = edgeTagPanel;
+  if (p) {
+    const de = Number(p._selDe.value), para = Number(p._selPara.value);
+    if (p._validar().erro) {
+      if (descartar) cancelEdgeEdit();
+      return;
+    }
+    editingEdge.tipo = p._inputManual.value.trim() || p._selTipo.value || null;
+    editingEdge.tipoManual = true;
+    if (de !== editingEdge.from || para !== editingEdge.to) {
+      Object.assign(editingEdge, { from: de, to: para });
+      delete editingEdge.por;
+      recalcularMarcas();
+      renderAuditPanel();
+      startSim(200);
+    }
   }
-  edgeTagPanel?._cleanup?.();   
-  edgeTagPanel?.remove();   
-  edgeTagPanel = null;   
-  editingEdge = null;   
-  draw(); 
+  p?._cleanup?.();
+  p?.remove();
+  edgeTagPanel = null;
+  editingEdge = null;
+  draw();
 }
 
 function cancelEdgeEdit() {   

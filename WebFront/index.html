@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist+Mono:wght@300;400;500&family=Geist:wght@300;400;500;600&display=swap"
     rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=7" />
+  <link rel="stylesheet" href="style.css?v=9" />
 </head>
 
 <body>
@@ -240,6 +240,13 @@
             <button id="reset-btn2" class="btn-restart btn-ghost">← Recomeçar</button>
           </div>
 
+          <!-- Histórico das decisões -->
+          <div id="historico">
+            <div class="section-label">Histórico</div>
+            <div id="historico-aviso" hidden></div>
+            <div id="historico-lista"></div>
+          </div>
+
           <!-- Rodada concluída -->
           <div id="done-msg">
             <div class="done-icon">✓</div>
@@ -406,7 +413,7 @@
     window.Reg = criarDecisoes(window.grafoAdapter);
   </script>
   <script src="config.js"></script>
-  <script src="script.js?v=8"></script>
+  <script src="script.js?v=9"></script>
 </body>
 
 </html>
